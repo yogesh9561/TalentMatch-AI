@@ -1,0 +1,21 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local config and data (may contain account settings, resumes)
+backend/.env
+backend/.data/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# CDK
+infra/node_modules/
+infra/cdk.out/
+infra/cdk.context.json
+
+.DS_Store
+backend/.lambda-deps/

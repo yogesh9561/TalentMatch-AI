@@ -1,0 +1,5 @@
+# Optional layout-aware PDF parsing (PDF_PARSER=docling or auto). NOT part of the Lambda bundle:
+# Docling pulls in PyTorch (several GB), far above Lambda's 250 MB zip limit. Use for local runs or a container host.
+#   .venv/bin/pip install -r requirements-docling.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+docling==2.158.0

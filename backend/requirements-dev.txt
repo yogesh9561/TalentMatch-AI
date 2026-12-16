@@ -1,0 +1,4 @@
+-r requirements.txt
+moto[dynamodb,s3,sqs]==5.2.7
+pytest==8.4.2
+pypdf==7.3.0

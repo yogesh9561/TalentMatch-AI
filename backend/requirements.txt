@@ -1,0 +1,8 @@
+# Runtime deps shared with the Lambda bundle
+-r requirements-lambda.txt
+
+# Local server
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+# Needed for `aws login` session credentials locally
+awscrt==0.38.0

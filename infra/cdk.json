@@ -1,0 +1,17 @@
+{
+  "app": "npx tsx bin/app.ts",
+  "watch": { "include": ["bin/**", "lib/**"] },
+  "context": {
+    "stackName": "TalentMatchAi",
+    "novaFastModel": "global.amazon.nova-2-lite-v1:0",
+    "novaSmartModel": "global.amazon.nova-2-lite-v1:0",
+    "workerConcurrency": 5,
+    "@aws-cdk/aws-lambda:recognizeLayerVersion": true,
+    "@aws-cdk/core:checkSecretUsage": true,
+    "@aws-cdk/aws-iam:minimizePolicies": true,
+    "@aws-cdk/aws-s3:createDefaultLoggingPolicy": true,
+    "@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy": true,
+    "@aws-cdk/aws-cloudfront:defaultSecurityPolicyTLSv1.2_2021": true,
+    "@aws-cdk/aws-lambda:useCdkManagedLogGroup": true
+  }
+}

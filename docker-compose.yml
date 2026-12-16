@@ -1,0 +1,24 @@
+# Local AWS-compatible storage for development:
+#   DynamoDB Local  -> http://localhost:8001   (roles + screenings/candidates)
+#   MinIO (S3 API)  -> http://localhost:9100   (resumes, reports)   console: http://localhost:9101
+# Data lives in named volumes, so it survives restarts. `docker compose down -v` wipes it.
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data"]
+    user: root
+    ports: ["127.0.0.1:8001:8000"]
+    volumes: ["talentmatch-dynamodb:/data"]
+    restart: unless-stopped
+  s3:
+    image: bitnamilegacy/minio:latest
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      MINIO_DEFAULT_BUCKETS: talentmatch-uploads
+    ports: ["127.0.0.1:9100:9000", "127.0.0.1:9101:9001"]
+    volumes: ["talentmatch-s3:/bitnami/minio/data"]
+    restart: unless-stopped
+volumes:
+  talentmatch-dynamodb:
+  talentmatch-s3:
