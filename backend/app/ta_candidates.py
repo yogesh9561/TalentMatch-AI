@@ -15,6 +15,7 @@ from typing import Optional
 from fastapi import Request
 
 from . import agents, services
+from .errors import friendly_error
 from .parsing import UnsupportedFile, extract_text
 from .schemas import (
     TASeedResult, TACandidate, TACandidateDraft, TACandidateIn, TADuplicateMatch,
@@ -327,7 +328,11 @@ def parse_cv(cv_key: str) -> dict:
     if len(text.strip()) < 30:
         raise ServiceError(422, "The resume has no readable text (it may be a scanned image). "
                                 "Enter the details manually.")
-    draft: TACandidateDraft = agents.run_candidate_draft_agent(text)
+    try:
+        draft: TACandidateDraft = agents.run_candidate_draft_agent(text)
+    except Exception as e:  # noqa: BLE001
+        log.exception("CV draft agent failed")
+        raise ServiceError(502, f"{friendly_error(e)} You can also enter the candidate's details manually.") from e
     duplicate = TADuplicateMatch()
     if draft.email or draft.phone:
         duplicate = _find_duplicate(draft.email, draft.phone, f"{draft.first_name} {draft.last_name}")

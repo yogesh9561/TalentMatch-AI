@@ -121,6 +121,15 @@ def test_parse_cv_returns_draft_and_duplicate_without_saving(c, monkeypatch):
     assert c.get("/api/ta/candidates").json()["total"] == 1  # nothing was created by parsing
 
 
+def test_parse_cv_agent_failure_is_friendly_not_500(c, monkeypatch):
+    def boom(_t):
+        raise RuntimeError("TokenRetrievalError: sso token expired")
+    monkeypatch.setattr(agents, "run_candidate_draft_agent", boom)
+    (ref,) = upload(c, {"cv.txt": b"Rahul Verma Python AWS engineer at Acme, 6 years. " + b"y" * 60})
+    r = c.post("/api/ta/candidates/parse-cv", json={"cv_key": ref["key"]})
+    assert r.status_code == 502 and "manually" in r.json()["detail"]
+
+
 def test_parse_cv_bad_key_and_scanned_resume(c):
     assert c.post("/api/ta/candidates/parse-cv", json={"cv_key": "uploads/../etc/passwd"}).status_code == 400
     assert c.post("/api/ta/candidates/parse-cv", json={"cv_key": "uploads/2020/01/01/none.pdf"}).status_code == 400
