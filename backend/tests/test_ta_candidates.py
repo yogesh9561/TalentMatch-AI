@@ -31,7 +31,7 @@ def test_create_generates_sequential_codes(c):
     a = make(c)
     b = make(c, email="sneha@example.com", first="Sneha", last="Rao", phone="+91 90000 11111")
     assert a["code"] == "CAN-1001" and b["code"] == "CAN-1002"
-    assert a["profile_status"] == "new" and a["activity"][0]["action"] == "created"
+    assert a["activity"][0]["action"] == "created" and a["gender"] == "unspecified"
 
 
 def test_invalid_bodies_are_422(c):
@@ -43,7 +43,6 @@ def test_invalid_bodies_are_422(c):
 
 def test_unknown_ids_are_404(c):
     assert c.get("/api/ta/candidates/nope").status_code == 404
-    assert c.patch("/api/ta/candidates/nope/status", json={"profile_status": "verified"}).status_code == 404
     assert c.post("/api/ta/candidates/nope/notes", json={"note": "hi"}).status_code == 404
     assert c.post("/api/ta/candidates/nope/favorite").status_code == 404
 
@@ -82,13 +81,19 @@ def test_update_to_another_candidates_email_is_409(c):
     assert ok.json()["activity"][-1]["action"] == "updated"
 
 
+def test_extra_profile_fields_round_trip(c):
+    a = make(c, gender="female", date_of_birth="1994-06-11", current_salary=900000, expected_salary=1200000,
+             linkedin_url="https://linkedin.com/in/sneha-rao", github_url="https://github.com/sneha-rao",
+             notice_period_days=30)
+    assert a["gender"] == "female" and a["date_of_birth"] == "1994-06-11"
+    assert a["current_salary"] == 900000 and a["expected_salary"] == 1200000
+    assert a["linkedin_url"].endswith("sneha-rao")
+
+
 # ---------------------------------------------------------------- status + notes
 
 def test_status_patch_and_note(c):
     a = make(c)
-    r = c.patch(f"/api/ta/candidates/{a['id']}/status", json={"profile_status": "verified"})
-    assert r.status_code == 200 and r.json()["profile_status"] == "verified"
-    assert r.json()["activity"][-1]["action"] == "verified"
     r = c.post(f"/api/ta/candidates/{a['id']}/notes", json={"note": "Strong in Python"})
     assert r.status_code == 200 and r.json()["notes"][0]["note"] == "Strong in Python"
 
@@ -170,9 +175,11 @@ def test_list_filters_search_sort_and_pagination(c):
     assert r["total"] == 1 and r["items"][0]["code"] == "CAN-1001"
     assert c.get("/api/ta/candidates", params={"skill": "java"}).json()["total"] == 1
     assert c.get("/api/ta/candidates", params={"min_exp": 3}).json()["total"] == 1
-    assert c.get("/api/ta/candidates", params={"status": "new"}).json()["total"] == 2
     assert c.get("/api/ta/candidates", params={"page_size": 1, "page": 2}).json()["total"] == 2
     assert len(c.get("/api/ta/candidates", params={"page_size": 1}).json()["items"]) == 1
+    # stage filters (Rejected / Shortlisted / Interview …) come from the Application module: empty for now
+    stage = c.get("/api/ta/candidates", params={"stage": "shortlisted"}).json()
+    assert stage["total"] == 0 and stage["items"] == []
     names = [f"{i['first_name']} {i['last_name']}" for i in
              c.get("/api/ta/candidates", params={"sort": "name"}).json()["items"]]
     assert names == ["Rahul Verma", "Sneha Rao"]
@@ -181,20 +188,38 @@ def test_list_filters_search_sort_and_pagination(c):
 def test_favorites_are_per_user_and_drive_starred_filter_and_stats(c):
     a = make(c)
     assert c.post(f"/api/ta/candidates/{a['id']}/favorite", json={"note": "keep"}).status_code == 204
-    assert c.get("/api/ta/candidates", params={"starred": "true"}).json()["total"] == 1
+    assert c.get("/api/ta/candidates", params={"starred_only": "true"}).json()["total"] == 1
     assert c.get("/api/ta/candidates/summary").json()["starred"] == 1
     r = c.get(f"/api/ta/candidates/{a['id']}")
     assert any(act["action"] == "starred" for act in r.json()["activity"])
     assert c.delete(f"/api/ta/candidates/{a['id']}/favorite").status_code == 204
-    assert c.get("/api/ta/candidates", params={"starred": "true"}).json()["total"] == 0
+    assert c.get("/api/ta/candidates", params={"starred_only": "true"}).json()["total"] == 0
+
+
+def test_favorites_endpoint_lists_starred_ids(c):
+    a = make(c)
+    assert c.get("/api/ta/candidates/favorites").json() == []
+    assert c.post(f"/api/ta/candidates/{a['id']}/favorite", json={"note": "keep"}).status_code == 204
+    assert c.get("/api/ta/candidates/favorites").json() == [a["id"]]
+    assert c.delete(f"/api/ta/candidates/{a['id']}/favorite").status_code == 204
+    assert c.get("/api/ta/candidates/favorites").json() == []
 
 
 def test_dashboard_stats_counts_real_records(c):
     make(c)
     make(c, email="sneha@example.com", first="Sneha", phone="+91 90000 11111")
     s = c.get("/api/ta/candidates/summary").json()
-    assert s["total"] == 2 and s["new_this_week"] == 2 and s["verified"] == 0
-    assert s["assigned"] is None  # Application Management module not connected yet
+    assert s["total"] == 2 and s["new_this_week"] == 2 and s["starred"] == 0 and s["with_resume"] == 0
+    assert s["in_process"] is None and s["rejected"] is None and s["hired"] is None
+
+
+def test_seed_demo_is_idempotent_and_stars_two(c):
+    first = c.post("/api/ta/candidates/seed-demo").json()
+    assert first["created"] >= 6
+    again = c.post("/api/ta/candidates/seed-demo").json()
+    assert again["created"] == 0
+    assert len(c.get("/api/ta/candidates/favorites").json()) == 2
+    assert c.get("/api/ta/candidates/summary").json()["total"] >= 6
 
 
 # ---------------------------------------------------------------- application-module hand-offs
@@ -206,3 +231,7 @@ def test_application_stubs_are_explicit(c):
     r = c.post("/api/ta/candidates/bulk-assign",
                json={"job_id": "JOB-201", "candidate_ids": [a["id"]]})
     assert r.status_code == 501
+    r = c.post("/api/ta/applications/bulk",
+               json={"job_id": "JOB-201", "candidate_ids": [a["id"]]})
+    assert r.status_code == 501
+    assert c.get("/api/ta/jobs").status_code == 501

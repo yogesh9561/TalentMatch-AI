@@ -439,7 +439,7 @@ class ScreenRequest(BaseModel):
 # ---------- TA Candidate module (person records; separate from screening results) ----------
 
 TASource = Literal["linkedin", "naukri", "indeed", "referral", "website", "email", "agency", "walk_in", "other"]
-TAProfileStatus = Literal["new", "pending_review", "verified", "incomplete", "archived"]
+TAGender = Literal["male", "female", "other", "unspecified"]
 
 
 class CandidateEducationItem(BaseModel):
@@ -502,11 +502,17 @@ class TACandidate(BaseModel):
     total_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
     relevant_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
     notice_period_days: Optional[int] = Field(default=None, ge=0, le=365)
+    date_of_birth: str = Field(default="", max_length=20)
+    gender: TAGender = "unspecified"
+    current_salary: Optional[float] = Field(default=None, ge=0)
+    expected_salary: Optional[float] = Field(default=None, ge=0)
+    linkedin_url: str = Field(default="", max_length=400)
+    github_url: str = Field(default="", max_length=400)
+    portfolio_url: str = Field(default="", max_length=400)
     source: TASource = "other"
     skills: list[str] = Field(default=[], max_length=100)
     education: list[CandidateEducationItem] = Field(default=[], max_length=20)
     experience: list[CandidateExperienceItem] = Field(default=[], max_length=30)
-    profile_status: TAProfileStatus = "new"
     created_by: str = ""
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
@@ -534,14 +540,20 @@ class TACandidateIn(BaseModel):
     total_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
     relevant_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
     notice_period_days: Optional[int] = Field(default=None, ge=0, le=365)
+    date_of_birth: str = Field(default="", max_length=20)
+    gender: TAGender = "unspecified"
+    current_salary: Optional[float] = Field(default=None, ge=0)
+    expected_salary: Optional[float] = Field(default=None, ge=0)
+    linkedin_url: str = Field(default="", max_length=400)
+    github_url: str = Field(default="", max_length=400)
+    portfolio_url: str = Field(default="", max_length=400)
     source: TASource = "other"
     skills: list[str] = Field(default=[], max_length=100)
     education: list[CandidateEducationItem] = Field(default=[], max_length=20)
     experience: list[CandidateExperienceItem] = Field(default=[], max_length=30)
-    profile_status: TAProfileStatus = "new"
 
     @field_validator("email", "first_name", "phone", "location", "current_company", "current_designation",
-                     mode="before")
+                     "linkedin_url", "github_url", "portfolio_url", mode="before")
     @classmethod
     def _strip(cls, v):
         return v.strip() if isinstance(v, str) else v
@@ -557,6 +569,8 @@ class TACandidateDraft(BaseModel):
     current_company: str = ""
     current_designation: str = ""
     total_experience_years: Optional[float] = None
+    linkedin_url: str = ""
+    github_url: str = ""
     skills: list[str] = []
     education: list[CandidateEducationItem] = []
     experience: list[CandidateExperienceItem] = []
@@ -596,8 +610,9 @@ class TAFavoriteIn(BaseModel):
     note: str = Field(default="", max_length=400)
 
 
-class TAStatusIn(BaseModel):
-    profile_status: TAProfileStatus
+class TASeedResult(BaseModel):
+    created: int
+    message: str = "Demo candidates loaded."
 
 
 class TACandidateList(BaseModel):
@@ -610,11 +625,12 @@ class TACandidateList(BaseModel):
 class TACandidateStats(BaseModel):
     total: int
     new_this_week: int
-    pending_verification: int
-    verified: int
     starred: int
-    # Owned by the Application Management module; null until that integration is wired in.
-    assigned: Optional[int] = None
+    with_resume: int
+    # Application-stage counts are owned by the Application Management module; None until it is connected.
+    in_process: Optional[int] = None
+    rejected: Optional[int] = None
+    hired: Optional[int] = None
 
 
 class TAApplicationsView(BaseModel):

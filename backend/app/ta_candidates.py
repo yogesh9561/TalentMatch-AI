@@ -17,7 +17,7 @@ from fastapi import Request
 from . import agents, services
 from .parsing import UnsupportedFile, extract_text
 from .schemas import (
-    TACandidate, TACandidateDraft, TACandidateIn, TADuplicateMatch, TAProfileStatus,
+    TASeedResult, TACandidate, TACandidateDraft, TACandidateIn, TADuplicateMatch,
 )
 from .services import ServiceError
 from .storage import TADuplicateCandidate
@@ -112,8 +112,6 @@ def get_candidate(cand_id: str) -> TACandidate:
 
 def update_candidate(cand_id: str, inp: TACandidateIn, user: str) -> TACandidate:
     cand = get_candidate(cand_id)
-    if cand.profile_status == "archived":
-        raise ServiceError(409, "This candidate is archived. Restore them before editing.")
     if inp.email.strip().lower() != cand.email.strip().lower():
         match = _find_duplicate(inp.email).match
         if match == "exact_email":
@@ -127,17 +125,6 @@ def update_candidate(cand_id: str, inp: TACandidateIn, user: str) -> TACandidate
         _repo().put_ta_candidate(cand)
     except TADuplicateCandidate as e:
         raise _dup_error(e.kind, e.existing) from e
-    return cand
-
-
-def set_status(cand_id: str, status: TAProfileStatus, user: str) -> TACandidate:
-    cand = get_candidate(cand_id)
-    previous = cand.profile_status
-    cand.profile_status = status
-    cand.updated_at = time.time()
-    action = "verified" if status == "verified" and previous != "verified" else "status_changed"
-    cand.activity.append(_activity(action, f"Profile status {previous} → {status}", user))
-    _repo().put_ta_candidate(cand)
     return cand
 
 
@@ -198,15 +185,25 @@ def set_favorite(cand_id: str, starred: bool, user: str, note: str = "") -> None
     _repo().set_ta_favorite(user, cand_id, starred, note)
 
 
+def favorite_ids(user: str) -> list[str]:
+    """Lets the list page show a filled star for candidates this HR user starred."""
+    return _repo().list_ta_favorites(user)
+
+
 # ------------------------------------------------------------------ listing / stats
 
-def list_candidates(q: str = "", skill: str = "", source: str = "", status: str = "", location: str = "",
-                    starred: bool = False, min_exp: Optional[float] = None, max_exp: Optional[float] = None,
-                    user: str = "", sort: str = "created", page: int = 1, page_size: int = 20) -> dict:
+def list_candidates(q: str = "", skill: str = "", source: str = "", location: str = "",
+                    starred_ids: Optional[list[str]] = None, starred_only: bool = False,
+                    min_exp: Optional[float] = None, max_exp: Optional[float] = None,
+                    stage: str = "", sort: str = "created", page: int = 1, page_size: int = 20) -> dict:
     items = _repo().list_ta_candidates()
+    if stage:
+        # Pipeline stages (Rejected / Shortlisted / Interview / Offer / Hired …) live in the Application
+        # Management module. Until its stage lookup is wired in, no candidate can match a stage filter.
+        items = []
     q = (q or "").strip().lower()
     skill_l = (skill or "").strip().lower()
-    favs = set(_repo().list_ta_favorites(user)) if starred or user else set()
+    favs = set(starred_ids or [])
 
     def keep(c: TACandidate) -> bool:
         if q:
@@ -217,11 +214,9 @@ def list_candidates(q: str = "", skill: str = "", source: str = "", status: str 
             return False
         if source and c.source != source:
             return False
-        if status and c.profile_status != status:
-            return False
         if location and location.lower() not in c.location.lower():
             return False
-        if starred and c.id not in favs:
+        if starred_only and c.id not in favs:
             return False
         if min_exp is not None and (c.total_experience_years or 0) < min_exp:
             return False
@@ -250,11 +245,65 @@ def dashboard_stats(user: str) -> dict:
     return {
         "total": len(items),
         "new_this_week": sum(1 for c in items if c.created_at >= week),
-        "pending_verification": sum(1 for c in items if c.profile_status in ("new", "pending_review", "incomplete")),
-        "verified": sum(1 for c in items if c.profile_status == "verified"),
         "starred": len(_repo().list_ta_favorites(user)),
-        "assigned": None,  # owned by the Application Management module; filled in when that API lands
+        "with_resume": sum(1 for c in items if any(d.kind == "resume" for d in c.documents)),
+        # Application-stage metrics will come from the Application Management module's API.
+        "in_process": None, "rejected": None, "hired": None,
     }
+
+
+# ------------------------------------------------------------------ demo data (local testing)
+
+_DEMO: list[dict] = [
+    {"first_name": "Rahul", "last_name": "Verma", "email": "rahul.verma@example.com", "phone": "+91 98765 43210",
+     "location": "Pune", "current_company": "Acme Systems", "current_designation": "Senior Engineer",
+     "total_experience_years": 6, "source": "linkedin", "skills": ["Python", "AWS", "Docker"],
+     "gender": "male", "current_salary": 1800000, "expected_salary": 2400000, "notice_period_days": 60,
+     "linkedin_url": "https://linkedin.com/in/rahul-verma-demo"},
+    {"first_name": "Sneha", "last_name": "Rao", "email": "sneha.rao@example.com", "phone": "+91 90000 11111",
+     "location": "Bengaluru", "current_company": "Beta Labs", "current_designation": "QA Lead",
+     "total_experience_years": 8, "source": "naukri", "skills": ["Selenium", "Java", "API testing"],
+     "gender": "female", "current_salary": 1500000, "expected_salary": 1700000, "notice_period_days": 30},
+    {"first_name": "Amit", "last_name": "Kulkarni", "email": "amit.k@example.com", "phone": "+91 98220 33445",
+     "location": "Mumbai", "current_company": "Gamma Cloud", "current_designation": "DevOps Engineer",
+     "total_experience_years": 4, "source": "referral", "skills": ["Terraform", "AWS", "Kubernetes"],
+     "gender": "male", "notice_period_days": 15},
+    {"first_name": "Priya", "last_name": "Nair", "email": "priya.nair@example.com", "phone": "+91 99887 66554",
+     "location": "Hyderabad", "current_company": "Delta Data", "current_designation": "Data Analyst",
+     "total_experience_years": 3, "source": "indeed", "skills": ["SQL", "Power BI", "Python"],
+     "gender": "female", "github_url": "https://github.com/priya-nair-demo"},
+    {"first_name": "Vikas", "last_name": "Joshi", "email": "vikas.joshi@example.com", "phone": "+91 91234 56789",
+     "location": "Pune", "current_company": "Epsilon Soft", "current_designation": "Frontend Developer",
+     "total_experience_years": 5, "source": "website", "skills": ["React", "TypeScript", "Tailwind CSS"]},
+    {"first_name": "Meera", "last_name": "Iyer", "email": "meera.iyer@example.com", "phone": "+91 98712 34567",
+     "location": "Chennai", "current_company": "Zeta Health", "current_designation": "Backend Engineer",
+     "total_experience_years": 7, "source": "agency", "skills": ["Go", "PostgreSQL", "Kafka"],
+     "gender": "female", "expected_salary": 2600000},
+    {"first_name": "Arjun", "last_name": "Patil", "email": "arjun.patil@example.com", "phone": "+91 97001 22334",
+     "location": "Nashik", "current_company": "Eta Fintech", "current_designation": "Support Engineer",
+     "total_experience_years": 2, "source": "walk_in", "skills": ["Linux", "Networking"]},
+    {"first_name": "Kavya", "last_name": "Shetty", "email": "kavya.shetty@example.com", "phone": "+91 96655 88990",
+     "location": "Remote", "current_company": "Theta AI", "current_designation": "ML Engineer",
+     "total_experience_years": 9, "source": "linkedin", "skills": ["Python", "PyTorch", "MLOps"],
+     "portfolio_url": "https://kavya-shetty.example.dev"},
+]
+
+
+def seed_demo(user: str) -> TASeedResult:
+    """Idempotent demo data so HR can exercise list, search, stars and assignment flows locally."""
+    existing = {c.email.lower() for c in _repo().list_ta_candidates()}
+    created = 0
+    for d in _DEMO:
+        if d["email"].lower() in existing:
+            continue
+        cand = TACandidate(id=uuid.uuid4().hex[:12], code=f"CAN-{_repo().next_ta_code()}",
+                           created_by=user, activity=[_activity("created", "Demo candidate created", "demo")],
+                           **{**d, "alternate_phone": ""})
+        _repo().create_ta_candidate(cand)
+        created += 1
+        if created <= 2:
+            _repo().set_ta_favorite(user, cand.id, True, "demo favorite")
+    return TASeedResult(created=created)
 
 
 # ------------------------------------------------------------------ CV parsing (never saves)

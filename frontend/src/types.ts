@@ -278,9 +278,9 @@ export interface RuleSet {
 
 // ------------------------------------------------------------------ TA Candidate module
 
-export type TAProfileStatus = "new" | "pending_review" | "verified" | "incomplete" | "archived";
 export type TASource =
   | "linkedin" | "naukri" | "indeed" | "referral" | "website" | "email" | "agency" | "walk_in" | "other";
+export type TAGender = "male" | "female" | "other" | "unspecified";
 
 export interface TAEducationItem {
   qualification: string;
@@ -337,11 +337,17 @@ export interface TACandidate {
   total_experience_years: number | null;
   relevant_experience_years: number | null;
   notice_period_days: number | null;
+  date_of_birth: string;
+  gender: TAGender;
+  current_salary: number | null;
+  expected_salary: number | null;
+  linkedin_url: string;
+  github_url: string;
+  portfolio_url: string;
   source: TASource;
   skills: string[];
   education: TAEducationItem[];
   experience: TAExperienceItem[];
-  profile_status: TAProfileStatus;
   created_by: string;
   created_at: number;
   updated_at: number;
@@ -362,11 +368,17 @@ export interface TACandidateInput {
   total_experience_years: number | null;
   relevant_experience_years?: number | null;
   notice_period_days?: number | null;
+  date_of_birth?: string;
+  gender?: TAGender;
+  current_salary?: number | null;
+  expected_salary?: number | null;
+  linkedin_url?: string;
+  github_url?: string;
+  portfolio_url?: string;
   source: TASource;
   skills: string[];
   education?: TAEducationItem[];
   experience?: TAExperienceItem[];
-  profile_status: TAProfileStatus;
 }
 
 export interface TACandidateDraft {
@@ -378,6 +390,8 @@ export interface TACandidateDraft {
   current_company: string;
   current_designation: string;
   total_experience_years: number | null;
+  linkedin_url: string;
+  github_url: string;
   skills: string[];
   education: TAEducationItem[];
   experience: TAExperienceItem[];
@@ -405,10 +419,33 @@ export interface TACandidatePage {
 export interface TACandidateStats {
   total: number;
   new_this_week: number;
-  pending_verification: number;
-  verified: number;
   starred: number;
-  assigned: number | null;
+  with_resume: number;
+  in_process: number | null;
+  rejected: number | null;
+  hired: number | null;
+}
+
+/** Job picker row, matching the Job Management module's agreed GET /api/ta/jobs?status=open contract. */
+export interface TAJobLite {
+  id: string;
+  title: string;
+  department: string;
+  experience: string;
+  location: string;
+  status: string;
+}
+
+/** Per-candidate outcome from the Application module's bulk-create endpoint. */
+export interface TAAssignResult {
+  candidate_id: string;
+  result: "created" | "already_applied" | "failed";
+  reason?: string;
+}
+
+export interface TASeedResult {
+  created: number;
+  message: string;
 }
 
 export interface TAApplicationsView {

@@ -265,17 +265,17 @@ export const previewPolicy = (policy: ScreeningPolicy, signal?: AbortSignal) =>
 // ------------------------------------------------------------------ TA Candidate module
 
 import type {
-  TAApplicationsView, TACandidate, TACandidateDraft, TACandidateInput, TACandidatePage, TACandidateStats,
-  TADuplicateMatch, TAParseCvReply,
+  TAApplicationsView, TAAssignResult, TACandidate, TACandidateDraft, TACandidateInput, TACandidatePage,
+  TACandidateStats, TADuplicateMatch, TAJobLite, TAParseCvReply, TASeedResult,
 } from "./types";
 
 export interface TACandidateQuery {
   q?: string;
   skill?: string;
   source?: string;
-  status?: string;
   location?: string;
-  starred?: boolean;
+  stage?: string;
+  starred_only?: boolean;
   min_exp?: number;
   max_exp?: number;
   sort?: string;
@@ -305,9 +305,16 @@ export const taGetCandidate = (id: string, signal?: AbortSignal) =>
   request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}`, { signal });
 export const taUpdateCandidate = (id: string, input: TACandidateInput) =>
   request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}`, { method: "PUT", json: input });
-export const taSetStatus = (id: string, profileStatus: string) =>
-  request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}/status`,
-    { method: "PATCH", json: { profile_status: profileStatus } });
+export const taFavoriteIds = () => request<string[]>("/api/ta/candidates/favorites");
+export const taSeedDemo = () => request<TASeedResult>("/api/ta/candidates/seed-demo", { method: "POST" });
+/** Job Management module (Developer 1): open jobs for the assign-to-job picker. */
+export const taListOpenJobs = (signal?: AbortSignal) =>
+  request<TAAssignJobList>("/api/ta/jobs", { signal });
+export interface TAAssignJobList { items: TAJobLite[] }
+/** Application Management module (Developer 3): create applications for many candidates at once. */
+export const taBulkAssign = (jobId: string, candidateIds: string[]) =>
+  request<{ results: TAAssignResult[] }>("/api/ta/applications/bulk",
+    { method: "POST", json: { job_id: jobId, candidate_ids: candidateIds } });
 export const taAddNote = (id: string, note: string) =>
   request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}/notes`,
     { method: "POST", json: { note } });

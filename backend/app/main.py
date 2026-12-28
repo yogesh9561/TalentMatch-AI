@@ -18,7 +18,7 @@ from .schemas import (
     ChatReply, ChatRequest, GithubView, JobRole, JobState, LibraryCandidate, PolicyView, RoleIn, RuleSet, RuleSetIn,
     ScreenRequest, ScreeningPolicy, UploadRequest, UploadTicket,
     TAAddDocument, TAApplicationsView, TACandidate, TACandidateIn, TACandidateList, TACandidateStats,
-    TADuplicateMatch, TAFavoriteIn, TANoteIn, TAParseCvReply, TAParseCvRequest, TAStatusIn,
+    TADuplicateMatch, TAFavoriteIn, TANoteIn, TAParseCvReply, TAParseCvRequest, TASeedResult,
 )
 from .services import ServiceError
 from .storage import LocalBlobs
@@ -213,18 +213,37 @@ def _ta_user(request: Request) -> str:
 
 
 @app.get("/api/ta/candidates", response_model=TACandidateList)
-def ta_list_candidates(request: Request, q: str = "", skill: str = "", source: str = "", status: str = "",
-                       location: str = "", starred: bool = False, min_exp: Optional[float] = None,
+def ta_list_candidates(request: Request, q: str = "", skill: str = "", source: str = "", location: str = "",
+                       starred_only: bool = False, stage: str = "", min_exp: Optional[float] = None,
                        max_exp: Optional[float] = None, sort: str = "created", page: int = 1,
                        page_size: int = 20):
-    return ta_candidates.list_candidates(q=q, skill=skill, source=source, status=status, location=location,
-                                         starred=starred, min_exp=min_exp, max_exp=max_exp,
-                                         user=_ta_user(request), sort=sort, page=page, page_size=page_size)
+    return ta_candidates.list_candidates(
+        q=q, skill=skill, source=source, location=location,
+        starred_ids=ta_candidates.favorite_ids(_ta_user(request)), starred_only=starred_only,
+        min_exp=min_exp, max_exp=max_exp, stage=stage, sort=sort, page=page, page_size=page_size)
+
+
+@app.get("/api/ta/candidates/favorites", response_model=list[str])
+def ta_favorite_ids(request: Request):
+    return ta_candidates.favorite_ids(_ta_user(request))
 
 
 @app.get("/api/ta/candidates/summary", response_model=TACandidateStats)
 def ta_candidate_stats(request: Request):
     return ta_candidates.dashboard_stats(_ta_user(request))
+
+
+@app.post("/api/ta/candidates/seed-demo", response_model=TASeedResult)
+def ta_seed_demo(request: Request):
+    """Loads a fixed set of demo candidates (idempotent) so the module can be exercised locally."""
+    return ta_candidates.seed_demo(_ta_user(request))
+
+
+@app.get("/api/ta/jobs")
+def ta_open_jobs_stub():
+    """Contract for the Job Management module (Developer 1): GET /api/ta/jobs?status=open returning
+    {id, title, department, experience, location, status}. Returns 501 until that module is merged."""
+    raise HTTPException(501, "The Job Management module is not connected yet. Its open-jobs list will appear here.")
 
 
 @app.get("/api/ta/candidates/check-duplicate", response_model=TADuplicateMatch)
@@ -237,6 +256,15 @@ def ta_parse_cv(req: TAParseCvRequest):
     """Extraction only: returns a draft for HR review. Saves nothing."""
     out = ta_candidates.parse_cv(req.cv_key)
     return TAParseCvReply(draft=out["draft"], duplicate=out["duplicate"])
+
+
+@app.post("/api/ta/applications/bulk", status_code=501)
+def ta_bulk_assign_applications(request: Request, body: dict):
+    """Contract for the Application Management module (Developer 3): POST /api/ta/applications/bulk with
+    {job_id, candidate_ids[]} returning per-candidate results. Candidate module only coordinates; it never
+    writes application records itself."""
+    ta_candidates.bulk_assign(body.get("job_id", ""), body.get("candidate_ids", []))
+    return Response(status_code=501)
 
 
 @app.post("/api/ta/candidates/bulk-assign", status_code=501)
@@ -263,11 +291,6 @@ def ta_candidate_applications(cand_id: str):
 @app.put("/api/ta/candidates/{cand_id}", response_model=TACandidate)
 def ta_update_candidate(cand_id: str, inp: TACandidateIn, request: Request):
     return ta_candidates.update_candidate(cand_id, inp, _ta_user(request))
-
-
-@app.patch("/api/ta/candidates/{cand_id}/status", response_model=TACandidate)
-def ta_patch_status(cand_id: str, inp: TAStatusIn, request: Request):
-    return ta_candidates.set_status(cand_id, inp.profile_status, _ta_user(request))
 
 
 @app.post("/api/ta/candidates/{cand_id}/documents", response_model=TACandidate)
