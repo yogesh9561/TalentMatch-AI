@@ -274,3 +274,144 @@ export interface RuleSet {
   created_at: number;
   updated_at: number;
 }
+
+
+// ------------------------------------------------------------------ TA Candidate module
+
+export type TAProfileStatus = "new" | "pending_review" | "verified" | "incomplete" | "archived";
+export type TASource =
+  | "linkedin" | "naukri" | "indeed" | "referral" | "website" | "email" | "agency" | "walk_in" | "other";
+
+export interface TAEducationItem {
+  qualification: string;
+  university: string;
+  specialization: string;
+  passing_year: string;
+}
+
+export interface TAExperienceItem {
+  company: string;
+  designation: string;
+  start_date: string;
+  end_date: string;
+  description: string;
+}
+
+export interface TADocument {
+  id: string;
+  name: string;
+  storage_key: string;
+  file_type: string;
+  file_size: number;
+  kind: "resume" | "other";
+  uploaded_by: string;
+  uploaded_at: number;
+}
+
+export interface TANote {
+  id: string;
+  note: string;
+  created_by: string;
+  created_at: number;
+}
+
+export interface TAActivity {
+  id: string;
+  action: string;
+  detail: string;
+  performed_by: string;
+  created_at: number;
+}
+
+export interface TACandidate {
+  id: string;
+  code: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  alternate_phone: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  relevant_experience_years: number | null;
+  notice_period_days: number | null;
+  source: TASource;
+  skills: string[];
+  education: TAEducationItem[];
+  experience: TAExperienceItem[];
+  profile_status: TAProfileStatus;
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  documents: TADocument[];
+  notes: TANote[];
+  activity: TAActivity[];
+}
+
+export interface TACandidateInput {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  alternate_phone?: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  relevant_experience_years?: number | null;
+  notice_period_days?: number | null;
+  source: TASource;
+  skills: string[];
+  education?: TAEducationItem[];
+  experience?: TAExperienceItem[];
+  profile_status: TAProfileStatus;
+}
+
+export interface TACandidateDraft {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  skills: string[];
+  education: TAEducationItem[];
+  experience: TAExperienceItem[];
+  missing_fields: string[];
+  unverified_fields: string[];
+}
+
+export interface TADuplicateMatch {
+  match: "exact_email" | "exact_phone" | "possible" | null;
+  candidate: TACandidate | null;
+}
+
+export interface TAParseCvReply {
+  draft: TACandidateDraft;
+  duplicate: TADuplicateMatch;
+}
+
+export interface TACandidatePage {
+  items: TACandidate[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface TACandidateStats {
+  total: number;
+  new_this_week: number;
+  pending_verification: number;
+  verified: number;
+  starred: number;
+  assigned: number | null;
+}
+
+export interface TAApplicationsView {
+  items: Record<string, unknown>[];
+  message: string;
+}

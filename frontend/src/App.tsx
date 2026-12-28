@@ -9,6 +9,7 @@ import ResultsView from "./components/ResultsView";
 import SettingsView from "./components/SettingsView";
 import RoleEditor from "./components/RoleEditor";
 import RolesView from "./components/RolesView";
+import TACandidatesView from "./components/TACandidatesView";
 import { useToast } from "./components/Toast";
 import UploadView, { type JdInput } from "./components/UploadView";
 import { EASE } from "./lib/format";
@@ -40,7 +41,7 @@ export default function App() {
   const notify = useToast();
   const [view, setView] = useState<View>(() => {
     const v = params().get("view");
-    return v === "roles" || v === "candidates" || v === "settings" ? v : "screen";
+    return v === "roles" || v === "ta" || v === "candidates" || v === "settings" ? v : "screen";
   });
   const [job, setJob] = useState<Job | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -173,6 +174,7 @@ export default function App() {
   useEffect(() => {
     if (job?.status === "processing") document.title = `(${job.completed}/${job.total}) Screening… · ${BASE_TITLE}`;
     else if (view === "roles") document.title = `Job roles · ${BASE_TITLE}`;
+    else if (view === "ta") document.title = `TA Candidates · ${BASE_TITLE}`;
     else if (view === "candidates") document.title = `Candidates · ${BASE_TITLE}`;
     else if (view === "settings") document.title = `AI rules · ${BASE_TITLE}`;
     else if (job?.job_profile) document.title = `${job.job_profile.role_title} · ${BASE_TITLE}`;
@@ -270,6 +272,8 @@ export default function App() {
           >
             {view === "settings" ? (
               <SettingsView ruleSets={ruleSets} onRuleSetsChange={changeRuleSets} />
+            ) : view === "ta" ? (
+              <TACandidatesView />
             ) : view === "candidates" ? (
               <CandidatesView roles={roles} />
             ) : view === "roles" ? (

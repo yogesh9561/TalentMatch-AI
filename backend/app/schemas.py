@@ -434,3 +434,190 @@ class ScreenRequest(BaseModel):
     resumes: list[ResumeRef] = Field(min_length=1)
     # Optional saved rule set to screen with (omit = the default AI rules)
     rule_set_id: Optional[str] = Field(default=None, max_length=40)
+
+
+# ---------- TA Candidate module (person records; separate from screening results) ----------
+
+TASource = Literal["linkedin", "naukri", "indeed", "referral", "website", "email", "agency", "walk_in", "other"]
+TAProfileStatus = Literal["new", "pending_review", "verified", "incomplete", "archived"]
+
+
+class CandidateEducationItem(BaseModel):
+    qualification: str = Field(default="", max_length=200)
+    university: str = Field(default="", max_length=200)
+    specialization: str = Field(default="", max_length=200)
+    passing_year: str = Field(default="", max_length=20)
+
+
+class CandidateExperienceItem(BaseModel):
+    company: str = Field(default="", max_length=200)
+    designation: str = Field(default="", max_length=200)
+    start_date: str = Field(default="", max_length=30)
+    end_date: str = Field(default="", max_length=30)
+    description: str = Field(default="", max_length=2000)
+
+
+class CandidateDocument(BaseModel):
+    """A stored file (resume or other). Exactly one resume document is marked current."""
+    id: str
+    name: str = Field(max_length=255)
+    storage_key: str = Field(max_length=400)
+    file_type: str = ""
+    file_size: int = 0
+    kind: Literal["resume", "other"] = "resume"
+    uploaded_by: str = ""
+    uploaded_at: float = Field(default_factory=time.time)
+
+
+class CandidateNote(BaseModel):
+    """Internal HR note. Never shown to candidates."""
+    id: str
+    note: str = Field(min_length=1, max_length=4000)
+    created_by: str = ""
+    created_at: float = Field(default_factory=time.time)
+
+
+class CandidateActivity(BaseModel):
+    """One auditable action on a candidate record."""
+    id: str
+    action: Literal["created", "updated", "status_changed", "resume_uploaded", "resume_replaced",
+                    "verified", "starred", "unstarred", "note_added", "document_added"]
+    detail: str = Field(default="", max_length=400)
+    performed_by: str = ""
+    created_at: float = Field(default_factory=time.time)
+
+
+class TACandidate(BaseModel):
+    """One person. Exists independently of any job or application (Applications module links to it)."""
+    id: str
+    code: str                                  # human-readable business id, e.g. CAN-1001
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    email: str = Field(min_length=3, max_length=320)
+    phone: str = Field(default="", max_length=40)
+    alternate_phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=200)
+    current_company: str = Field(default="", max_length=200)
+    current_designation: str = Field(default="", max_length=200)
+    total_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
+    relevant_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
+    notice_period_days: Optional[int] = Field(default=None, ge=0, le=365)
+    source: TASource = "other"
+    skills: list[str] = Field(default=[], max_length=100)
+    education: list[CandidateEducationItem] = Field(default=[], max_length=20)
+    experience: list[CandidateExperienceItem] = Field(default=[], max_length=30)
+    profile_status: TAProfileStatus = "new"
+    created_by: str = ""
+    created_at: float = Field(default_factory=time.time)
+    updated_at: float = Field(default_factory=time.time)
+    documents: list[CandidateDocument] = Field(default=[], max_length=50)
+    notes: list[CandidateNote] = Field(default=[], max_length=500)
+    activity: list[CandidateActivity] = Field(default=[], max_length=2000)
+
+    @field_validator("email", "first_name", "phone", "location", "current_company", "current_designation",
+                     mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+
+class TACandidateIn(BaseModel):
+    """Create/update payload. On update, omitted optional fields keep their stored values."""
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: str = Field(default="", max_length=100)
+    email: str = Field(min_length=3, max_length=320)
+    phone: str = Field(default="", max_length=40)
+    alternate_phone: str = Field(default="", max_length=40)
+    location: str = Field(default="", max_length=200)
+    current_company: str = Field(default="", max_length=200)
+    current_designation: str = Field(default="", max_length=200)
+    total_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
+    relevant_experience_years: Optional[float] = Field(default=None, ge=0, le=60)
+    notice_period_days: Optional[int] = Field(default=None, ge=0, le=365)
+    source: TASource = "other"
+    skills: list[str] = Field(default=[], max_length=100)
+    education: list[CandidateEducationItem] = Field(default=[], max_length=20)
+    experience: list[CandidateExperienceItem] = Field(default=[], max_length=30)
+    profile_status: TAProfileStatus = "new"
+
+    @field_validator("email", "first_name", "phone", "location", "current_company", "current_designation",
+                     mode="before")
+    @classmethod
+    def _strip(cls, v):
+        return v.strip() if isinstance(v, str) else v
+
+
+class TACandidateDraft(BaseModel):
+    """Resume-extraction result shown to HR for review. Nothing is saved from this path."""
+    first_name: str = ""
+    last_name: str = ""
+    email: str = ""
+    phone: str = ""
+    location: str = ""
+    current_company: str = ""
+    current_designation: str = ""
+    total_experience_years: Optional[float] = None
+    skills: list[str] = []
+    education: list[CandidateEducationItem] = []
+    experience: list[CandidateExperienceItem] = []
+    # Field names the resume did not contain (the UI highlights them and asks HR to fill them in).
+    missing_fields: list[str] = []
+    # Field names the model returned but that could not be verified against the resume text.
+    unverified_fields: list[str] = []
+
+
+class TADuplicateMatch(BaseModel):
+    match: Optional[Literal["exact_email", "exact_phone", "possible"]] = None
+    candidate: Optional[TACandidate] = None
+
+
+class TAAddDocument(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    storage_key: str = Field(min_length=1, max_length=400)
+    file_type: str = Field(default="", max_length=100)
+    file_size: int = Field(default=0, ge=0)
+    kind: Literal["resume", "other"] = "resume"
+
+
+class TAParseCvRequest(BaseModel):
+    cv_key: str = Field(min_length=1, max_length=400)
+
+
+class TAParseCvReply(BaseModel):
+    draft: TACandidateDraft
+    duplicate: TADuplicateMatch = TADuplicateMatch()
+
+
+class TANoteIn(BaseModel):
+    note: str = Field(min_length=1, max_length=4000)
+
+
+class TAFavoriteIn(BaseModel):
+    note: str = Field(default="", max_length=400)
+
+
+class TAStatusIn(BaseModel):
+    profile_status: TAProfileStatus
+
+
+class TACandidateList(BaseModel):
+    items: list[TACandidate]
+    total: int
+    page: int
+    page_size: int
+
+
+class TACandidateStats(BaseModel):
+    total: int
+    new_this_week: int
+    pending_verification: int
+    verified: int
+    starred: int
+    # Owned by the Application Management module; null until that integration is wired in.
+    assigned: Optional[int] = None
+
+
+class TAApplicationsView(BaseModel):
+    """Applications for one candidate, served by the Application Management module."""
+    items: list[dict] = []
+    message: str = "The Application Management module is not connected yet."
