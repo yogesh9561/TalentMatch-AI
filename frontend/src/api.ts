@@ -266,7 +266,7 @@ export const previewPolicy = (policy: ScreeningPolicy, signal?: AbortSignal) =>
 
 import type {
   TAApplicationsView, TAAssignResult, TACandidate, TACandidateDraft, TACandidateInput, TACandidatePage,
-  TACandidateStats, TADuplicateMatch, TAJobLite, TAParseCvReply, TASeedResult,
+  TACandidateStats, TADuplicateMatch, TAJobLite, TAParseCvReply,
 } from "./types";
 
 export interface TACandidateQuery {
@@ -306,7 +306,7 @@ export const taGetCandidate = (id: string, signal?: AbortSignal) =>
 export const taUpdateCandidate = (id: string, input: TACandidateInput) =>
   request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}`, { method: "PUT", json: input });
 export const taFavoriteIds = () => request<string[]>("/api/ta/candidates/favorites");
-export const taSeedDemo = () => request<TASeedResult>("/api/ta/candidates/seed-demo", { method: "POST" });
+
 /** Job Management module (Developer 1): open jobs for the assign-to-job picker. */
 export const taListOpenJobs = (signal?: AbortSignal) =>
   request<TAAssignJobList>("/api/ta/jobs", { signal });
@@ -327,6 +327,8 @@ export interface TAAddDocumentInput {
 }
 export const taAddDocument = (id: string, doc: TAAddDocumentInput) =>
   request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}/documents`, { method: "POST", json: doc });
+export const taDeleteCandidate = (id: string) =>
+  request<void>(`/api/ta/candidates/${encodeURIComponent(id)}`, { method: "DELETE" });
 export const taStarCandidate = (id: string, note = "") =>
   request<void>(`/api/ta/candidates/${encodeURIComponent(id)}/favorite`, { method: "POST", json: { note } });
 export const taUnstarCandidate = (id: string) =>

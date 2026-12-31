@@ -18,7 +18,7 @@ from . import agents, services
 from .errors import friendly_error
 from .parsing import UnsupportedFile, extract_text
 from .schemas import (
-    TASeedResult, TACandidate, TACandidateDraft, TACandidateIn, TADuplicateMatch,
+    TACandidate, TACandidateDraft, TACandidateIn, TADuplicateMatch,
 )
 from .services import ServiceError
 from .storage import TADuplicateCandidate
@@ -88,16 +88,33 @@ def _dup_error(kind: str, existing: Optional[TACandidate]) -> ServiceError:
 
 
 def create_candidate(inp: TACandidateIn, user: str) -> TACandidate:
+    from .schemas import CandidateDocument
     repo = _repo()
     if _find_duplicate(inp.email).match == "exact_email":
         existing = _repo().list_ta_candidates()
         hit = next((c for c in existing if c.email.lower() == inp.email.lower()), None)
         raise _dup_error("email", hit)
+    digits = _digits(inp.phone) or _digits(inp.alternate_phone)
+    if digits:
+        existing = _repo().list_ta_candidates()
+        hit = next((c for c in existing
+                    if digits in (_digits(c.phone), _digits(c.alternate_phone))), None)
+        if hit:
+            raise _dup_error("phone", hit)
+    resume = inp.resume
+    if resume is None:
+        raise ServiceError(422, "A resume file is required to create a candidate. Upload the candidate's "
+                                "CV and try again.")
+    _check_upload_key(resume.storage_key)
     cand = TACandidate(
         id=uuid.uuid4().hex[:12], code=f"CAN-{repo.next_ta_code()}", created_by=user,
         activity=[_activity("created", f"Candidate {inp.first_name} created", user)],
-        **inp.model_dump(),
+        **inp.model_dump(exclude={"resume"}),
     )
+    cand.documents = [CandidateDocument(id=uuid.uuid4().hex[:12], name=resume.name,
+                                        storage_key=resume.storage_key, file_type=resume.file_type,
+                                        file_size=resume.file_size, kind="resume", uploaded_by=user)]
+    cand.activity.append(_activity("resume_uploaded", f"{resume.name} ({resume.file_type or 'file'})", user))
     try:
         return repo.create_ta_candidate(cand)
     except TADuplicateCandidate as e:
@@ -117,8 +134,9 @@ def update_candidate(cand_id: str, inp: TACandidateIn, user: str) -> TACandidate
         match = _find_duplicate(inp.email).match
         if match == "exact_email":
             raise _dup_error("email", None)
-    changed = [k for k, v in inp.model_dump().items() if getattr(cand, k, None) != v]
-    for key, value in inp.model_dump().items():
+    data = inp.model_dump(exclude={"resume"})
+    changed = [k for k, v in data.items() if getattr(cand, k, None) != v]
+    for key, value in data.items():
         setattr(cand, key, value)
     cand.updated_at = time.time()
     cand.activity.append(_activity("updated", f"Updated fields: {', '.join(changed) or 'profile'}", user))
@@ -188,7 +206,25 @@ def set_favorite(cand_id: str, starred: bool, user: str, note: str = "") -> None
 
 def favorite_ids(user: str) -> list[str]:
     """Lets the list page show a filled star for candidates this HR user starred."""
-    return _repo().list_ta_favorites(user)
+    live = {c.id for c in _repo().list_ta_candidates()}
+    return [cid for cid in _repo().list_ta_favorites(user) if cid in live]  # ignore stars of deleted people
+
+
+def delete_candidate(cand_id: str, user: str) -> None:
+    """Permanently remove a candidate record, their stars and their stored files."""
+    cand = get_candidate(cand_id)
+    if not _repo().delete_ta_candidate(cand_id):
+        raise ServiceError(404, "Candidate not found")
+    try:
+        _repo().set_ta_favorite(user, cand_id, False)
+    except Exception:  # noqa: BLE001 - record is already gone; a stale star is filtered out on read
+        log.warning("couldn't clear favorite for deleted candidate %s", cand_id)
+    for doc in cand.documents:
+        try:
+            _blobs().delete(doc.storage_key)
+        except Exception:  # noqa: BLE001 - orphaned file is harmless; never fail the delete over it
+            log.warning("couldn't delete file %s for candidate %s", doc.storage_key, cand_id)
+    log.info("TA candidate %s (%s) deleted by %s", cand.code, cand_id, user)
 
 
 # ------------------------------------------------------------------ listing / stats
@@ -246,65 +282,10 @@ def dashboard_stats(user: str) -> dict:
     return {
         "total": len(items),
         "new_this_week": sum(1 for c in items if c.created_at >= week),
-        "starred": len(_repo().list_ta_favorites(user)),
-        "with_resume": sum(1 for c in items if any(d.kind == "resume" for d in c.documents)),
+        "starred": len({c.id for c in items} & set(_repo().list_ta_favorites(user))),
         # Application-stage metrics will come from the Application Management module's API.
         "in_process": None, "rejected": None, "hired": None,
     }
-
-
-# ------------------------------------------------------------------ demo data (local testing)
-
-_DEMO: list[dict] = [
-    {"first_name": "Rahul", "last_name": "Verma", "email": "rahul.verma@example.com", "phone": "+91 98765 43210",
-     "location": "Pune", "current_company": "Acme Systems", "current_designation": "Senior Engineer",
-     "total_experience_years": 6, "source": "linkedin", "skills": ["Python", "AWS", "Docker"],
-     "gender": "male", "current_salary": 1800000, "expected_salary": 2400000, "notice_period_days": 60,
-     "linkedin_url": "https://linkedin.com/in/rahul-verma-demo"},
-    {"first_name": "Sneha", "last_name": "Rao", "email": "sneha.rao@example.com", "phone": "+91 90000 11111",
-     "location": "Bengaluru", "current_company": "Beta Labs", "current_designation": "QA Lead",
-     "total_experience_years": 8, "source": "naukri", "skills": ["Selenium", "Java", "API testing"],
-     "gender": "female", "current_salary": 1500000, "expected_salary": 1700000, "notice_period_days": 30},
-    {"first_name": "Amit", "last_name": "Kulkarni", "email": "amit.k@example.com", "phone": "+91 98220 33445",
-     "location": "Mumbai", "current_company": "Gamma Cloud", "current_designation": "DevOps Engineer",
-     "total_experience_years": 4, "source": "referral", "skills": ["Terraform", "AWS", "Kubernetes"],
-     "gender": "male", "notice_period_days": 15},
-    {"first_name": "Priya", "last_name": "Nair", "email": "priya.nair@example.com", "phone": "+91 99887 66554",
-     "location": "Hyderabad", "current_company": "Delta Data", "current_designation": "Data Analyst",
-     "total_experience_years": 3, "source": "indeed", "skills": ["SQL", "Power BI", "Python"],
-     "gender": "female", "github_url": "https://github.com/priya-nair-demo"},
-    {"first_name": "Vikas", "last_name": "Joshi", "email": "vikas.joshi@example.com", "phone": "+91 91234 56789",
-     "location": "Pune", "current_company": "Epsilon Soft", "current_designation": "Frontend Developer",
-     "total_experience_years": 5, "source": "website", "skills": ["React", "TypeScript", "Tailwind CSS"]},
-    {"first_name": "Meera", "last_name": "Iyer", "email": "meera.iyer@example.com", "phone": "+91 98712 34567",
-     "location": "Chennai", "current_company": "Zeta Health", "current_designation": "Backend Engineer",
-     "total_experience_years": 7, "source": "agency", "skills": ["Go", "PostgreSQL", "Kafka"],
-     "gender": "female", "expected_salary": 2600000},
-    {"first_name": "Arjun", "last_name": "Patil", "email": "arjun.patil@example.com", "phone": "+91 97001 22334",
-     "location": "Nashik", "current_company": "Eta Fintech", "current_designation": "Support Engineer",
-     "total_experience_years": 2, "source": "walk_in", "skills": ["Linux", "Networking"]},
-    {"first_name": "Kavya", "last_name": "Shetty", "email": "kavya.shetty@example.com", "phone": "+91 96655 88990",
-     "location": "Remote", "current_company": "Theta AI", "current_designation": "ML Engineer",
-     "total_experience_years": 9, "source": "linkedin", "skills": ["Python", "PyTorch", "MLOps"],
-     "portfolio_url": "https://kavya-shetty.example.dev"},
-]
-
-
-def seed_demo(user: str) -> TASeedResult:
-    """Idempotent demo data so HR can exercise list, search, stars and assignment flows locally."""
-    existing = {c.email.lower() for c in _repo().list_ta_candidates()}
-    created = 0
-    for d in _DEMO:
-        if d["email"].lower() in existing:
-            continue
-        cand = TACandidate(id=uuid.uuid4().hex[:12], code=f"CAN-{_repo().next_ta_code()}",
-                           created_by=user, activity=[_activity("created", "Demo candidate created", "demo")],
-                           **{**d, "alternate_phone": ""})
-        _repo().create_ta_candidate(cand)
-        created += 1
-        if created <= 2:
-            _repo().set_ta_favorite(user, cand.id, True, "demo favorite")
-    return TASeedResult(created=created)
 
 
 # ------------------------------------------------------------------ CV parsing (never saves)

@@ -85,6 +85,7 @@ class Repo(Protocol):
     def next_ta_code(self) -> int: ...
     def set_ta_favorite(self, user: str, cand_id: str, starred: bool, note: str = "") -> None: ...
     def list_ta_favorites(self, user: str) -> list[str]: ...
+    def delete_ta_candidate(self, cand_id: str) -> bool: ...
 
 
 class Blobs(Protocol):
@@ -265,6 +266,16 @@ class LocalRepo:
     def list_ta_favorites(self, user):
         with self._lock:
             return [cid for (u, cid) in self._ta_favorites if u == user]
+
+    def delete_ta_candidate(self, cand_id):
+        with self._lock:
+            if self._ta_candidates.pop(cand_id, None) is None:
+                return False
+            for key in [k for k in self._ta_favorites if k[1] == cand_id]:
+                del self._ta_favorites[key]
+            self._save_ta()
+            self._save_ta_favorites()
+            return True
 
     # screenings
     def create_job(self, job, source):
@@ -808,6 +819,16 @@ class DynamoRepo:
             if "LastEvaluatedKey" not in page:
                 return out
             kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def delete_ta_candidate(self, cand_id):
+        old = self.get_ta_candidate(cand_id)
+        if not old:
+            return False
+        self.scr.delete_item(Key={"pk": f"CAND#{cand_id}", "sk": "META"})
+        # Free the email/phone so the same person can be added again later.
+        self._release_unique(self._email_key(old.email), cand_id)
+        self._release_unique(self._phone_key(old.phone), cand_id)
+        return True
 
 
 class S3Blobs:

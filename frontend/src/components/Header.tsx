@@ -1,4 +1,4 @@
-import { LibraryBig, LogOut, Menu, Plus, ScanSearch, SlidersHorizontal, UserPlus, Users } from "lucide-react";
+import { LibraryBig, LogOut, Menu, Plus, ScanSearch, SlidersHorizontal, UserPlus } from "lucide-react";
 import { CloudnautLogo, FULL_NAME, ProductName } from "./Brand";
 import { AnimatePresence, motion, useMotionValueEvent, useScroll, useSpring } from "motion/react";
 import { useState } from "react";
@@ -19,7 +19,6 @@ interface Props {
 const NAV: [View, string, typeof ScanSearch][] = [
   ["screen", "Screen", ScanSearch],
   ["ta", "TA Candidates", UserPlus],
-  ["candidates", "Candidates", Users],
   ["roles", "Job roles", LibraryBig],
   ["settings", "AI rules", SlidersHorizontal],
 ];

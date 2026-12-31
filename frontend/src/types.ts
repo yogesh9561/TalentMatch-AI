@@ -379,6 +379,8 @@ export interface TACandidateInput {
   skills: string[];
   education?: TAEducationItem[];
   experience?: TAExperienceItem[];
+  /** Required on create: the resume uploaded before submitting (the API refuses creation without it). */
+  resume?: { name: string; storage_key: string; file_type: string; file_size: number; kind: "resume" | "other" };
 }
 
 export interface TACandidateDraft {
@@ -420,7 +422,6 @@ export interface TACandidateStats {
   total: number;
   new_this_week: number;
   starred: number;
-  with_resume: number;
   in_process: number | null;
   rejected: number | null;
   hired: number | null;
@@ -441,11 +442,6 @@ export interface TAAssignResult {
   candidate_id: string;
   result: "created" | "already_applied" | "failed";
   reason?: string;
-}
-
-export interface TASeedResult {
-  created: number;
-  message: string;
 }
 
 export interface TAApplicationsView {

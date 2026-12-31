@@ -20,7 +20,11 @@ def body(email="rahul@example.com", first="Rahul", last="Verma", phone="+91 9876
 
 
 def make(c, **over):
-    r = c.post("/api/ta/candidates", json=body(**over))
+    (ref,) = upload(c, {"cv.pdf": b"%PDF-1.4 resume"})
+    payload = body(**over)
+    payload["resume"] = {"name": "cv.pdf", "storage_key": ref["key"], "file_type": "application/pdf",
+                         "file_size": 17, "kind": "resume"}
+    r = c.post("/api/ta/candidates", json=payload)
     assert r.status_code == 201, r.text
     return r.json()
 
@@ -32,6 +36,14 @@ def test_create_generates_sequential_codes(c):
     b = make(c, email="sneha@example.com", first="Sneha", last="Rao", phone="+91 90000 11111")
     assert a["code"] == "CAN-1001" and b["code"] == "CAN-1002"
     assert a["activity"][0]["action"] == "created" and a["gender"] == "unspecified"
+    assert len(a["documents"]) == 1 and a["documents"][0]["kind"] == "resume"
+
+
+def test_create_without_resume_is_refused(c):
+    r = c.post("/api/ta/candidates", json=body(email="noresume@example.com", first="NoCv",
+                                               phone="+91 90000 00000"))
+    assert r.status_code == 422 and "resume" in r.json()["detail"].lower()
+    assert c.get("/api/ta/candidates").json()["total"] == 0
 
 
 def test_invalid_bodies_are_422(c):
@@ -159,8 +171,11 @@ def test_documents_attach_and_download(c):
     doc = {"name": "resume.pdf", "storage_key": ref["key"], "file_type": "application/pdf",
            "file_size": 15, "kind": "resume"}
     r = c.post(f"/api/ta/candidates/{a['id']}/documents", json=doc)
-    assert r.status_code == 200 and r.json()["documents"][0]["name"] == "resume.pdf"
-    doc_id = r.json()["documents"][0]["id"]
+    assert r.status_code == 200
+    docs = r.json()["documents"]
+    assert len(docs) == 2  # creation resume (kept as an older version) + the newly attached one
+    assert docs[-1]["name"] == "resume.pdf" and docs[-1]["kind"] == "resume"
+    doc_id = docs[-1]["id"]
     dl = c.get(f"/api/ta/candidates/{a['id']}/documents/{doc_id}/download")
     assert dl.status_code == 200 and dl.content.startswith(b"%PDF-")
     # a second resume marks a replacement in the activity log
@@ -218,17 +233,8 @@ def test_dashboard_stats_counts_real_records(c):
     make(c)
     make(c, email="sneha@example.com", first="Sneha", phone="+91 90000 11111")
     s = c.get("/api/ta/candidates/summary").json()
-    assert s["total"] == 2 and s["new_this_week"] == 2 and s["starred"] == 0 and s["with_resume"] == 0
+    assert s["total"] == 2 and s["new_this_week"] == 2 and s["starred"] == 0
     assert s["in_process"] is None and s["rejected"] is None and s["hired"] is None
-
-
-def test_seed_demo_is_idempotent_and_stars_two(c):
-    first = c.post("/api/ta/candidates/seed-demo").json()
-    assert first["created"] >= 6
-    again = c.post("/api/ta/candidates/seed-demo").json()
-    assert again["created"] == 0
-    assert len(c.get("/api/ta/candidates/favorites").json()) == 2
-    assert c.get("/api/ta/candidates/summary").json()["total"] >= 6
 
 
 # ---------------------------------------------------------------- application-module hand-offs
@@ -244,3 +250,24 @@ def test_application_stubs_are_explicit(c):
                json={"job_id": "JOB-201", "candidate_ids": [a["id"]]})
     assert r.status_code == 501
     assert c.get("/api/ta/jobs").status_code == 501
+
+
+# ---------------------------------------------------------------- delete
+
+def test_delete_removes_candidate_star_and_frees_email(c):
+    cand = make(c)
+    assert c.post(f"/api/ta/candidates/{cand['id']}/favorite").status_code == 204
+    assert c.get("/api/ta/candidates/summary").json()["starred"] == 1
+
+    assert c.delete(f"/api/ta/candidates/{cand['id']}").status_code == 204
+
+    assert c.get(f"/api/ta/candidates/{cand['id']}").status_code == 404
+    stats = c.get("/api/ta/candidates/summary").json()
+    assert stats["total"] == 0 and stats["starred"] == 0
+    assert c.get("/api/ta/candidates/favorites").json() == []
+    # the same person can be added again
+    assert make(c)["email"] == "rahul@example.com"
+
+
+def test_delete_unknown_candidate_is_404(c):
+    assert c.delete("/api/ta/candidates/nope").status_code == 404

@@ -551,6 +551,8 @@ class TACandidateIn(BaseModel):
     skills: list[str] = Field(default=[], max_length=100)
     education: list[CandidateEducationItem] = Field(default=[], max_length=20)
     experience: list[CandidateExperienceItem] = Field(default=[], max_length=30)
+    # Required on create (the API refuses a candidate without a resume); ignored on update.
+    resume: Optional["TAAddDocument"] = None
 
     @field_validator("email", "first_name", "phone", "location", "current_company", "current_designation",
                      "linkedin_url", "github_url", "portfolio_url", mode="before")
@@ -593,6 +595,9 @@ class TAAddDocument(BaseModel):
     kind: Literal["resume", "other"] = "resume"
 
 
+TACandidateIn.model_rebuild()
+
+
 class TAParseCvRequest(BaseModel):
     cv_key: str = Field(min_length=1, max_length=400)
 
@@ -610,11 +615,6 @@ class TAFavoriteIn(BaseModel):
     note: str = Field(default="", max_length=400)
 
 
-class TASeedResult(BaseModel):
-    created: int
-    message: str = "Demo candidates loaded."
-
-
 class TACandidateList(BaseModel):
     items: list[TACandidate]
     total: int
@@ -626,7 +626,6 @@ class TACandidateStats(BaseModel):
     total: int
     new_this_week: int
     starred: int
-    with_resume: int
     # Application-stage counts are owned by the Application Management module; None until it is connected.
     in_process: Optional[int] = None
     rejected: Optional[int] = None

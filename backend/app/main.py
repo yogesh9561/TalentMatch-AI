@@ -18,7 +18,7 @@ from .schemas import (
     ChatReply, ChatRequest, GithubView, JobRole, JobState, LibraryCandidate, PolicyView, RoleIn, RuleSet, RuleSetIn,
     ScreenRequest, ScreeningPolicy, UploadRequest, UploadTicket,
     TAAddDocument, TAApplicationsView, TACandidate, TACandidateIn, TACandidateList, TACandidateStats,
-    TADuplicateMatch, TAFavoriteIn, TANoteIn, TAParseCvReply, TAParseCvRequest, TASeedResult,
+    TADuplicateMatch, TAFavoriteIn, TANoteIn, TAParseCvReply, TAParseCvRequest,
 )
 from .services import ServiceError
 from .storage import LocalBlobs
@@ -233,12 +233,6 @@ def ta_candidate_stats(request: Request):
     return ta_candidates.dashboard_stats(_ta_user(request))
 
 
-@app.post("/api/ta/candidates/seed-demo", response_model=TASeedResult)
-def ta_seed_demo(request: Request):
-    """Loads a fixed set of demo candidates (idempotent) so the module can be exercised locally."""
-    return ta_candidates.seed_demo(_ta_user(request))
-
-
 @app.get("/api/ta/jobs")
 def ta_open_jobs_stub():
     """Contract for the Job Management module (Developer 1): GET /api/ta/jobs?status=open returning
@@ -334,6 +328,12 @@ def ta_preview_document(cand_id: str, doc_id: str):
 @app.post("/api/ta/candidates/{cand_id}/notes", response_model=TACandidate)
 def ta_add_note(cand_id: str, inp: TANoteIn, request: Request):
     return ta_candidates.add_note(cand_id, inp.note, _ta_user(request))
+
+
+@app.delete("/api/ta/candidates/{cand_id}", status_code=204)
+def ta_delete_candidate(cand_id: str, request: Request):
+    ta_candidates.delete_candidate(cand_id, _ta_user(request))
+    return Response(status_code=204)
 
 
 @app.post("/api/ta/candidates/{cand_id}/favorite", status_code=204)

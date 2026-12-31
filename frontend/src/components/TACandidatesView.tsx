@@ -5,14 +5,15 @@ import {
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
   downloadFile, fetchDocumentBlob, taAddDocument, taAddNote, taBulkAssign, taCandidateApplications,
-  taCandidateStats, taCheckDuplicate, taCreateCandidate, taDocumentDownloadUrl, taDocumentPreviewUrl,
-  taFavoriteIds, taListCandidates, taListOpenJobs, taSeedDemo, taStarCandidate, taUnstarCandidate,
+  taCandidateStats, taCheckDuplicate, taCreateCandidate, taDeleteCandidate, taDocumentDownloadUrl, taDocumentPreviewUrl,
+  taFavoriteIds, taListCandidates, taListOpenJobs, taStarCandidate, taUnstarCandidate,
   taUpdateCandidate, taUploadAndParseCv, uploadFiles, type TAAddDocumentInput, type TACandidateQuery,
 } from "../api";
 import { cn } from "../lib/format";
 import type {
   TACandidate, TACandidateDraft, TACandidateStats, TADuplicateMatch, TAGender, TAJobLite, TASource,
 } from "../types";
+import ConfirmDialog from "./ConfirmDialog";
 import Dropzone from "./Dropzone";
 import Modal from "./Modal";
 import { useToast } from "./Toast";
@@ -115,6 +116,8 @@ export default function TACandidatesView() {
   const [detail, setDetail] = useState<{ open: boolean; candidate: TACandidate | null }>({ open: false, candidate: null });
   const [assign, setAssign] = useState<{ open: boolean; ids: string[] }>({ open: false, ids: [] });
   const [busy, setBusy] = useState("");
+  const [toDelete, setToDelete] = useState<TACandidate[]>([]);
+  const [deleting, setDeleting] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -146,13 +149,61 @@ export default function TACandidatesView() {
 
   const starToggle = async (c: TACandidate) => {
     const starred = favIds.includes(c.id);
+    // Optimistic: flip the star and the "Starred" card immediately, roll back if the request fails.
+    const apply = (on: boolean) => {
+      setFavIds((ids) => (on ? (ids.includes(c.id) ? ids : [...ids, c.id]) : ids.filter((i) => i !== c.id)));
+      setStats((s) => (s ? { ...s, starred: Math.max(0, s.starred + (on ? 1 : -1)) } : s));
+    };
+    apply(!starred);
     try {
       if (starred) await taUnstarCandidate(c.id);
       else await taStarCandidate(c.id);
-      setFavIds((ids) => starred ? ids.filter((i) => i !== c.id) : [...ids, c.id]);
+      // In "Starred only" view, an unstarred row must leave the list.
+      if (starredOnly) void refresh();
     } catch (e) {
+      apply(starred);
       notify({ kind: "error", title: "Couldn't update favorites", body: (e as Error).message });
     }
+  };
+
+  const confirmDelete = async () => {
+    if (!toDelete.length) return;
+    const targets = toDelete;
+    setDeleting(true);
+    const results = await Promise.allSettled(targets.map((c) => taDeleteCandidate(c.id)));
+    const removed = targets.filter((_, i) => results[i].status === "fulfilled");
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    const gone = new Set(removed.map((c) => c.id));
+    if (removed.length) {
+      const weekAgo = Date.now() / 1000 - 7 * 86400;
+      const starredGone = removed.filter((c) => favIds.includes(c.id)).length;
+      const recentGone = removed.filter((c) => c.created_at >= weekAgo).length;
+      setRows((rs) => rs.filter((r) => !gone.has(r.id)));
+      setTotal((t) => Math.max(0, t - removed.length));
+      setFavIds((ids) => ids.filter((i) => !gone.has(i)));
+      setSelected((s) => new Set([...s].filter((id) => !gone.has(id))));
+      setStats((s) => s && {
+        ...s,
+        total: Math.max(0, s.total - removed.length),
+        starred: Math.max(0, s.starred - starredGone),
+        new_this_week: Math.max(0, s.new_this_week - recentGone),
+      });
+      notify({
+        kind: "success",
+        title: removed.length === 1 ? "Candidate deleted" : `${removed.length} candidates deleted`,
+        body: removed.length === 1
+          ? `${removed[0].first_name} ${removed[0].last_name} (${removed[0].code}) was removed.`
+          : removed.map((c) => `${c.first_name} ${c.last_name}`).join(", "),
+      });
+    }
+    if (failed) {
+      notify({ kind: "error", title: `Couldn't delete ${targets.length - removed.length} candidate(s)`,
+               body: (failed.reason as Error).message });
+    }
+    setToDelete([]);
+    setDeleting(false);
+    if (removed.length === rows.length && page > 1) setPage((p) => p - 1);
+    else void refresh();
   };
 
   const toggleRow = (id: string) =>
@@ -167,22 +218,8 @@ export default function TACandidatesView() {
       return n;
     });
 
-  const seed = async () => {
-    try {
-      setBusy("Loading demo data…");
-      const res = await taSeedDemo();
-      notify({ kind: "success", title: "Demo data ready", body: `${res.created} candidates added.` });
-      setPage(1);
-      void refresh();
-    } catch (e) {
-      notify({ kind: "error", title: "Couldn't load demo data", body: (e as Error).message });
-    } finally {
-      setBusy("");
-    }
-  };
-
   return (
-    <section className="mx-auto max-w-6xl px-4 pb-16 pt-8 sm:px-6">
+    <section className="mx-auto max-w-7xl px-4 pb-16 pt-8 sm:px-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold tracking-tight sm:text-3xl">Talent Acquisition · Candidates</h1>
@@ -191,21 +228,17 @@ export default function TACandidatesView() {
           </p>
         </div>
         <div className="flex gap-2">
-          <button type="button" className="btn-ghost" onClick={seed} disabled={!!busy}>
-            Load demo data
-          </button>
           <button type="button" className="btn-primary" onClick={() => setEditor({ open: true, candidate: null })}>
             <UserPlus className="size-4" aria-hidden /> Add candidate
           </button>
         </div>
       </header>
 
-      <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="mt-6 grid grid-cols-3 gap-3">
         {[
           { label: "Total candidates", value: stats?.total },
           { label: "New this week", value: stats?.new_this_week },
           { label: "Starred", value: stats?.starred },
-          { label: "With resume", value: stats?.with_resume },
         ].map((card) => (
           <div key={card.label} className="glass rounded-2xl p-4">
             <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{card.label}</p>
@@ -274,28 +307,33 @@ export default function TACandidatesView() {
                   onClick={() => setAssign({ open: true, ids: [...selected] })}>
             <Briefcase className="size-4" aria-hidden /> Assign to job
           </button>
+          <button type="button" onClick={() => setToDelete(rows.filter((c) => selected.has(c.id)))}
+                  className="inline-flex items-center gap-2 rounded-full bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-rose-700">
+            <Trash2 className="size-4" aria-hidden /> Delete selected
+          </button>
           <button type="button" className="btn-ghost" onClick={() => setSelected(new Set())}>
-            <Trash2 className="size-4" aria-hidden /> Clear selection
+            Clear selection
           </button>
         </div>
       )}
 
       <div className="glass mt-4 overflow-hidden rounded-2xl">
-        <table className="w-full text-left text-sm">
+        <div className="scrollbar-thin overflow-x-auto">
+        <table className="w-full min-w-[56rem] text-left text-sm">
           <thead className="bg-white/70 text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th scope="col" className="px-3 py-3">
                 <input type="checkbox" checked={allShownSelected} onChange={toggleAll}
                        aria-label="Select all candidates on this page" />
               </th>
-              <th scope="col" className="px-3 py-3">Candidate</th>
+              <th scope="col" className="whitespace-nowrap px-3 py-3">Candidate</th>
               <th scope="col" className="px-3 py-3 hidden md:table-cell">Contact</th>
               <th scope="col" className="px-3 py-3 hidden lg:table-cell">Skills</th>
               <th scope="col" className="px-3 py-3">Exp.</th>
               <th scope="col" className="px-3 py-3 hidden xl:table-cell">Company</th>
-              <th scope="col" className="px-3 py-3 hidden md:table-cell">Source</th>
+              <th scope="col" className="px-3 py-3 hidden 2xl:table-cell">Source</th>
               <th scope="col" className="px-3 py-3 hidden md:table-cell">Resume</th>
-              <th scope="col" className="px-3 py-3 text-right">Actions</th>
+              <th scope="col" className="whitespace-nowrap px-4 py-3 text-center">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200/70">
@@ -311,7 +349,7 @@ export default function TACandidatesView() {
                   <p className="mt-1 text-sm text-slate-500">
                     {stage
                       ? "Stage filters fill in when the Application Management module connects."
-                      : "Add one manually, upload a resume, or load demo data to explore the module."}
+                      : "Add one manually, or upload a resume to create the first candidate."}
                   </p>
                 </td>
               </tr>
@@ -320,12 +358,13 @@ export default function TACandidatesView() {
               const starred = favIds.includes(c.id);
               const resume = c.documents.filter((d) => d.kind === "resume").slice(-1)[0];
               return (
-                <tr key={c.id} className="transition hover:bg-violet-50/40">
-                  <td className="px-3 py-3">
+                <tr key={c.id} onClick={() => openDetail(c)}
+                    className="cursor-pointer transition hover:bg-violet-50/40">
+                  <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" checked={selected.has(c.id)} onChange={() => toggleRow(c.id)}
                            aria-label={`Select ${c.code}`} />
                   </td>
-                  <td className="px-3 py-3">
+                  <td className="whitespace-nowrap px-3 py-3">
                     <button type="button" onClick={() => openDetail(c)} className="text-left">
                       <span className="font-semibold">{c.first_name} {c.last_name}</span>
                       <span className="block text-xs text-slate-400">{c.code}</span>
@@ -340,8 +379,8 @@ export default function TACandidatesView() {
                   </td>
                   <td className="px-3 py-3 tabular-nums">{c.total_experience_years ?? "–"}</td>
                   <td className="px-3 py-3 hidden xl:table-cell">{c.current_company}</td>
-                  <td className="px-3 py-3 hidden md:table-cell text-xs capitalize text-slate-500">{c.source.replace("_", " ")}</td>
-                  <td className="px-3 py-3 hidden md:table-cell">
+                  <td className="px-3 py-3 hidden 2xl:table-cell text-xs capitalize text-slate-500">{c.source.replace("_", " ")}</td>
+                  <td className="px-3 py-3 hidden md:table-cell" onClick={(e) => e.stopPropagation()}>
                     {resume && (
                       <button type="button" className="btn-ghost"
                               onClick={() => void openResumePreview(c, resume.id, resume.name, notify)}>
@@ -349,8 +388,8 @@ export default function TACandidatesView() {
                       </button>
                     )}
                   </td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center justify-end gap-1">
+                  <td className="whitespace-nowrap px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center justify-center gap-1.5">
                       <button type="button" aria-label={`${starred ? "Remove star from" : "Star"} ${c.code}`}
                               title={starred ? "Remove star" : "Star"} onClick={() => starToggle(c)}
                               className={cn("rounded-full p-1.5 transition hover:bg-amber-50",
@@ -362,9 +401,14 @@ export default function TACandidatesView() {
                               className="rounded-full p-1.5 text-slate-400 transition hover:bg-violet-50 hover:text-violet-600">
                         <PencilLine className="size-4" aria-hidden />
                       </button>
-                      <button type="button" aria-label={`Open ${c.code}`} title="Open profile" onClick={() => openDetail(c)}
-                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-violet-50 hover:text-violet-600">
-                        <Eye className="size-4" aria-hidden />
+                      <button type="button" aria-label={`Delete ${c.code}`} title="Delete" onClick={() => setToDelete([c])}
+                              className="rounded-full p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600">
+                        <Trash2 className="size-4" aria-hidden />
+                      </button>
+                      <button type="button" aria-label={`View profile of ${c.first_name} ${c.last_name}`}
+                              onClick={() => openDetail(c)}
+                              className="ml-2 inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-violet-200 bg-white px-4 py-2 text-sm font-semibold text-violet-700 shadow-sm transition hover:bg-violet-50">
+                        <Eye className="size-4" aria-hidden /> View profile
                       </button>
                     </div>
                   </td>
@@ -373,6 +417,7 @@ export default function TACandidatesView() {
             })}
           </tbody>
         </table>
+        </div>
         <div className="flex items-center justify-between border-t border-slate-200/70 px-4 py-3 text-sm text-slate-500">
           <span>{total} candidate{total === 1 ? "" : "s"}</span>
           <span className="flex items-center gap-2">
@@ -396,8 +441,10 @@ export default function TACandidatesView() {
         onClose={() => setEditor({ open: false, candidate: null })}
         onSaved={(saved) => {
           setEditor({ open: false, candidate: null });
-          notify({ kind: "success", title: editor.candidate ? "Candidate updated" : "Candidate created",
-                   body: `${saved.code} · ${saved.first_name} ${saved.last_name}` });
+          notify({ kind: "success",
+                   title: `${saved.first_name} ${saved.last_name} ${editor.candidate ? "updated" : "created"} successfully`,
+                   body: editor.candidate ? `${saved.code} was updated.`
+                                          : `Candidate profile ${saved.code} was created for ${saved.email}.` });
           void refresh();
         }}
         onError={(msg) => notify({ kind: "error", title: "Couldn't save candidate", body: msg })}
@@ -413,6 +460,26 @@ export default function TACandidatesView() {
         onError={(msg) => notify({ kind: "error", title: "Couldn't update", body: msg })}
         onAssign={(c) => { setDetail({ open: false, candidate: null }); setAssign({ open: true, ids: [c.id] }); }}
         onEdit={(c) => { setDetail({ open: false, candidate: null }); setEditor({ open: true, candidate: c }); }}
+      />
+
+      <ConfirmDialog
+        open={toDelete.length > 0}
+        danger
+        busy={deleting}
+        title={toDelete.length > 1 ? `Delete ${toDelete.length} candidates?` : "Delete this candidate?"}
+        description={toDelete.length === 1
+          ? `${toDelete[0].first_name} ${toDelete[0].last_name} (${toDelete[0].code}) and their resume, notes and activity will be permanently removed. This can't be undone.`
+          : toDelete.length > 1
+            ? <>
+                <p>These candidates, with their resumes, notes and activity, will be permanently removed. This can't be undone.</p>
+                <ul className="mt-2 max-h-40 list-disc overflow-auto pl-5">
+                  {toDelete.map((c) => <li key={c.id}>{c.first_name} {c.last_name} · {c.code}</li>)}
+                </ul>
+              </>
+            : undefined}
+        confirmLabel={toDelete.length > 1 ? "Yes, delete all" : "Yes, delete"}
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setToDelete([])}
       />
 
       <AssignToJobModal
@@ -453,13 +520,14 @@ function CandidateFormModal(props: {
   const [unverified, setUnverified] = useState<string[]>([]);
   const [dup, setDup] = useState<TADuplicateMatch | null>(null);
   const [pendingDoc, setPendingDoc] = useState<TAAddDocumentInput | null>(null);
-  const [tab, setTab] = useState<"manual" | "upload">("manual");
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const editMode = candidate !== null;
 
   useEffect(() => {
     if (!open) return;
+    setConfirmOpen(false);
     setForm(candidate ? formFromCandidate(candidate) : blankForm);
-    setMissing([]); setUnverified([]); setDup(null); setPendingDoc(null); setTab("manual");
+    setMissing([]); setUnverified([]); setDup(null); setPendingDoc(null);
   }, [open, candidate]);
 
   const set = (k: keyof FormState) => (e: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
@@ -475,6 +543,17 @@ function CandidateFormModal(props: {
       : flagged(key, unverified) ? "border-amber-300 bg-amber-50/50"
         : "border-slate-200 bg-white";
 
+  const checkEmailDup = async () => {
+    const email = form.email.trim();
+    if (!email.includes("@")) return;
+    if (candidate && email.toLowerCase() === candidate.email.trim().toLowerCase()) { setDup(null); return; }
+    try {
+      const check = await taCheckDuplicate(email, form.phone.trim(),
+                                           `${form.first_name} ${form.last_name}`.trim());
+      setDup(check.match ? check : null);
+    } catch { /* transient network error: the submit-time check still guards */ }
+  };
+
   const onCv = async (files: File[]) => {
     const file = files[0];
     if (!file) return;
@@ -485,7 +564,6 @@ function CandidateFormModal(props: {
       setUnverified(parsed.draft.unverified_fields);
       setDup(parsed.duplicate.match ? parsed.duplicate : null);
       setPendingDoc(parsed.doc);
-      setTab("manual");
       notify({ kind: "info", title: "Resume parsed", body: "Review every field, fill the highlighted gaps, then save." });
     } catch (e) {
       onError((e as Error).message);
@@ -510,12 +588,23 @@ function CandidateFormModal(props: {
     }
   };
 
-  const save = async () => {
-    const email = form.email.trim();
-    if (!form.first_name.trim() || !email) {
+  /** Step 1: validate, then ask "are you sure?". Cancel there returns to the filled-in form. */
+  const requestSave = () => {
+    if (!form.first_name.trim() || !form.email.trim()) {
       onError("First name and email are required.");
       return;
     }
+    if (!editMode && !pendingDoc) {
+      onError("A resume is required. Upload the candidate's CV first — the form cannot be submitted without it.");
+      return;
+    }
+    setConfirmOpen(true);
+  };
+
+  /** Step 2: runs only after the user confirms. */
+  const save = async () => {
+    setConfirmOpen(false);
+    const email = form.email.trim();
     try {
       onBusy("Checking for duplicates…");
       if (!editMode && dupChecked.current !== email) {
@@ -542,13 +631,11 @@ function CandidateFormModal(props: {
         source: form.source,
         skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
         education: candidate?.education ?? [], experience: candidate?.experience ?? [],
+        resume: !editMode ? pendingDoc ?? undefined : undefined,
       };
       let saved: TACandidate;
       if (editMode && candidate) saved = await taUpdateCandidate(candidate.id, input);
       else saved = await taCreateCandidate(input);
-      if (pendingDoc) {
-        try { saved = await taAddDocument(saved.id, pendingDoc); } catch { /* attach is best-effort */ }
-      }
       onSaved(saved);
     } catch (e) {
       onError((e as Error).message);
@@ -579,14 +666,16 @@ function CandidateFormModal(props: {
   );
 
   return (
-    <Modal open={open} onClose={onClose} locked={!!busy} size="xl"
+    <>
+    <Modal open={open} onClose={onClose} locked={!!busy || confirmOpen} size="xl"
            title={editMode ? `Edit ${candidate?.code}` : "Add candidate"}
            description={editMode ? "Update the candidate's profile, or attach a new resume."
-                                  : "Fill the form manually, or upload a resume and review the AI-filled draft."}
+                                  : "Upload the resume (required), review the AI-filled draft, complete the fields, then create."}
            footer={
              <>
                <button type="button" className="btn-ghost" onClick={onClose} disabled={!!busy}>Cancel</button>
-               <button type="button" className="btn-primary" onClick={save} disabled={!!busy}>
+               <button type="button" className="btn-primary" onClick={requestSave}
+                       disabled={!!busy || (!editMode && !pendingDoc)}>
                  <Plus className="size-4" aria-hidden /> {busy || (editMode ? "Save changes" : "Submit and create")}
                </button>
              </>
@@ -605,21 +694,17 @@ function CandidateFormModal(props: {
         </div>
       )}
       {!editMode && (
-        <div className="mb-5 flex rounded-full bg-slate-100 p-1 text-sm">
-          {(["manual", "upload"] as const).map((t) => (
-            <button key={t} type="button" onClick={() => setTab(t)}
-                    className={cn("flex-1 rounded-full px-3 py-1.5 transition",
-                      tab === t ? "bg-white font-semibold shadow-sm" : "text-slate-500 hover:text-ink")}>
-              {t === "manual" ? "Fill manually" : "Upload resume"}
-            </button>
-          ))}
-        </div>
-      )}
-      {!editMode && tab === "upload" && (
         <div className="mb-5">
-          <Dropzone accept=".pdf,.docx,.txt" title="Drop a resume or click to choose"
-                    hint="PDF, DOCX or TXT up to 10 MB. Nothing is saved until you submit."
+          <Dropzone accept=".pdf,.docx,.txt"
+                    title={pendingDoc ? `Resume attached: ${pendingDoc.name} — drop another file to replace it`
+                                      : "Upload the candidate's resume (required)"}
+                    hint="PDF, DOCX or TXT up to 10 MB. The AI fills the form from it; nothing is saved until you submit."
                     onFiles={onCv} />
+          {!pendingDoc && (
+            <p className="mt-2 text-xs font-medium text-rose-600">
+              A resume is required — the candidate cannot be created without it.
+            </p>
+          )}
         </div>
       )}
       {editMode && (
@@ -631,7 +716,23 @@ function CandidateFormModal(props: {
       <div className="grid gap-4 sm:grid-cols-2">
         {field("First name", "first_name")}
         {field("Last name", "last_name")}
-        {field("Email", "email", { type: "email" })}
+        <label className="block">
+          <span className="text-xs font-medium uppercase tracking-wide text-slate-500">Email</span>
+          <input
+            value={form.email}
+            onChange={set("email")}
+            onBlur={checkEmailDup}
+            type="email"
+            data-autofocus={false}
+            className={cn("mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none transition focus:ring-4 focus:ring-violet-500/15",
+              dup?.candidate ? "border-amber-300 bg-amber-50/50" : highlight("email"))}
+          />
+          {dup?.candidate && (
+            <span className="mt-1 block text-xs text-amber-700">
+              Already exists: {dup.candidate.first_name} {dup.candidate.last_name} · {dup.candidate.code} · {dup.candidate.email}
+            </span>
+          )}
+        </label>
         {field("Phone", "phone")}
         {field("Alternate phone", "alternate_phone")}
         {field("Date of birth", "date_of_birth", { type: "date" })}
@@ -667,6 +768,27 @@ function CandidateFormModal(props: {
         </label>
       </div>
     </Modal>
+    <ConfirmDialog
+      open={open && confirmOpen}
+      title={editMode ? "Save these changes?" : "Create this candidate?"}
+      description={
+        <>
+          <p>
+            <strong>{`${form.first_name} ${form.last_name}`.trim() || "This candidate"}</strong>
+            {form.email.trim() && <> · {form.email.trim()}</>}
+          </p>
+          <p className="mt-1">
+            {editMode ? "The candidate's profile will be updated."
+                      : "A new candidate record will be created. Choose Cancel to go back and keep editing."}
+          </p>
+        </>
+      }
+      confirmLabel={editMode ? "Yes, save" : "Yes, create"}
+      cancelLabel="Cancel"
+      onConfirm={() => void save()}
+      onCancel={() => setConfirmOpen(false)}
+    />
+    </>
   );
 }
 
