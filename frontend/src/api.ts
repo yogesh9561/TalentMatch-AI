@@ -260,3 +260,104 @@ export const deleteRuleSet = (id: string) =>
 /** Plain-English summary of unsaved settings. Saves nothing. */
 export const previewPolicy = (policy: ScreeningPolicy, signal?: AbortSignal) =>
   request<PolicyView>("/api/policy/preview", { method: "POST", json: policy, signal });
+
+
+// ------------------------------------------------------------------ TA Candidate module
+
+import type {
+  TAApplicationsView, TAAssignResult, TACandidate, TACandidateDraft, TACandidateInput, TACandidatePage,
+  TACandidateStats, TADuplicateMatch, TAJobLite, TAParseCvReply,
+} from "./types";
+
+export interface TACandidateQuery {
+  q?: string;
+  skill?: string;
+  source?: string;
+  location?: string;
+  stage?: string;
+  starred_only?: boolean;
+  min_exp?: number;
+  max_exp?: number;
+  sort?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export const taListCandidates = (params: TACandidateQuery, signal?: AbortSignal) => {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && v !== "" && v !== false) qs.set(k, String(v));
+  });
+  return request<TACandidatePage>(`/api/ta/candidates?${qs}`, { signal });
+};
+
+export const taCandidateStats = (signal?: AbortSignal) =>
+  request<TACandidateStats>("/api/ta/candidates/summary", { signal });
+export const taCheckDuplicate = (email: string, phone: string, name = "") => {
+  const qs = new URLSearchParams({ email, phone, name });
+  return request<TADuplicateMatch>(`/api/ta/candidates/check-duplicate?${qs}`);
+};
+export const taParseCv = (cvKey: string) =>
+  request<TAParseCvReply>("/api/ta/candidates/parse-cv", { method: "POST", json: { cv_key: cvKey } });
+export const taCreateCandidate = (input: TACandidateInput) =>
+  request<TACandidate>("/api/ta/candidates", { method: "POST", json: input });
+export const taGetCandidate = (id: string, signal?: AbortSignal) =>
+  request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}`, { signal });
+export const taUpdateCandidate = (id: string, input: TACandidateInput) =>
+  request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}`, { method: "PUT", json: input });
+export const taFavoriteIds = () => request<string[]>("/api/ta/candidates/favorites");
+
+/** Job Management module (Developer 1): open jobs for the assign-to-job picker. */
+export const taListOpenJobs = (signal?: AbortSignal) =>
+  request<TAAssignJobList>("/api/ta/jobs", { signal });
+export interface TAAssignJobList { items: TAJobLite[] }
+/** Application Management module (Developer 3): create applications for many candidates at once. */
+export const taBulkAssign = (jobId: string, candidateIds: string[]) =>
+  request<{ results: TAAssignResult[] }>("/api/ta/applications/bulk",
+    { method: "POST", json: { job_id: jobId, candidate_ids: candidateIds } });
+export const taAddNote = (id: string, note: string) =>
+  request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}/notes`,
+    { method: "POST", json: { note } });
+export interface TAAddDocumentInput {
+  name: string;
+  storage_key: string;
+  file_type: string;
+  file_size: number;
+  kind: "resume" | "other";
+}
+export const taAddDocument = (id: string, doc: TAAddDocumentInput) =>
+  request<TACandidate>(`/api/ta/candidates/${encodeURIComponent(id)}/documents`, { method: "POST", json: doc });
+export const taDeleteCandidate = (id: string) =>
+  request<void>(`/api/ta/candidates/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const taStarCandidate = (id: string, note = "") =>
+  request<void>(`/api/ta/candidates/${encodeURIComponent(id)}/favorite`, { method: "POST", json: { note } });
+export const taUnstarCandidate = (id: string) =>
+  request<void>(`/api/ta/candidates/${encodeURIComponent(id)}/favorite`, { method: "DELETE" });
+export const taCandidateApplications = (id: string, signal?: AbortSignal) =>
+  request<TAApplicationsView>(`/api/ta/candidates/${encodeURIComponent(id)}/applications`, { signal });
+export const taDocumentDownloadUrl = (id: string, docId: string) =>
+  `/api/ta/candidates/${encodeURIComponent(id)}/documents/${encodeURIComponent(docId)}/download`;
+export const taDocumentPreviewUrl = (id: string, docId: string) =>
+  `/api/ta/candidates/${encodeURIComponent(id)}/documents/${encodeURIComponent(docId)}/preview`;
+
+/** Uploads one CV and returns the parsed draft (plus the stored key to attach after saving). */
+export async function taUploadAndParseCv(
+  file: File,
+  onProgress?: (label: string) => void,
+): Promise<{ draft: TACandidateDraft; duplicate: TADuplicateMatch; doc: TAAddDocumentInput }> {
+  onProgress?.("Uploading resume…");
+  const [ref] = await uploadFiles([file]);
+  onProgress?.("Reading the resume with AI…");
+  const parsed = await taParseCv(ref.key);
+  return {
+    draft: parsed.draft,
+    duplicate: parsed.duplicate,
+    doc: { name: ref.filename, storage_key: ref.key, file_type: file.type, file_size: file.size, kind: "resume" },
+  };
+}
+
+/** Fetches a stored document as a blob (auth headers included) so the UI can preview it inline. */
+export async function fetchDocumentBlob(url: string): Promise<Blob> {
+  const { blob } = await fetchBlob(url, "document");
+  return blob;
+}

@@ -27,6 +27,7 @@ from .aws import client, table
 from .config import settings
 from .schemas import (
     CandidateReport, GithubRecord, JobProfile, JobRole, JobState, LibraryCandidate, RuleSet, ScreeningPolicy,
+    TACandidate,
 )
 
 log = logging.getLogger("storage")
@@ -34,6 +35,14 @@ log = logging.getLogger("storage")
 FINAL = ("done", "error")
 class CandidateBusy(Exception):
     """Candidate is still being processed and can't be deleted yet."""
+
+
+class TADuplicateCandidate(Exception):
+    """Email/phone uniqueness was violated; carries the existing record for the API's 409 body."""
+
+    def __init__(self, kind: str, existing: TACandidate):
+        self.kind, self.existing = kind, existing
+        super().__init__(f"{kind} already exists")
 
 
 class Repo(Protocol):
@@ -68,6 +77,16 @@ class Repo(Protocol):
     def list_rule_sets(self) -> list[RuleSet]: ...
     def delete_rule_set(self, rs_id: str) -> bool: ...
 
+    # ---- TA Candidate module (person records; separate from the screening entities above) ----
+    def create_ta_candidate(self, cand: TACandidate) -> TACandidate: ...
+    def put_ta_candidate(self, cand: TACandidate) -> None: ...
+    def get_ta_candidate(self, cand_id: str) -> Optional[TACandidate]: ...
+    def list_ta_candidates(self) -> list[TACandidate]: ...
+    def next_ta_code(self) -> int: ...
+    def set_ta_favorite(self, user: str, cand_id: str, starred: bool, note: str = "") -> None: ...
+    def list_ta_favorites(self, user: str) -> list[str]: ...
+    def delete_ta_candidate(self, cand_id: str) -> bool: ...
+
 
 class Blobs(Protocol):
     def presign_put(self, key: str, content_type: str, size: int) -> tuple[str, dict[str, str]]: ...
@@ -95,6 +114,18 @@ class LocalRepo:
         if self._rule_sets_file.exists():
             raw = json.loads(self._rule_sets_file.read_text() or "[]")
             self._rule_sets = {r["id"]: RuleSet.model_validate(r) for r in raw}
+        self._ta_candidates: dict[str, TACandidate] = {}
+        ta_file = data_dir / "ta_candidates.json"
+        self._ta_candidates_file = ta_file
+        if ta_file.exists():
+            raw = json.loads(ta_file.read_text() or "[]")
+            self._ta_candidates = {c["id"]: TACandidate.model_validate(c) for c in raw}
+        self._ta_favorites: dict[tuple[str, str], dict] = {}
+        fav_file = data_dir / "ta_favorites.json"
+        self._ta_favorites_file = fav_file
+        if fav_file.exists():
+            raw = json.loads(fav_file.read_text() or "[]")
+            self._ta_favorites = {(f["user"], f["candidate_id"]): f for f in raw}
         self._jobs: dict[str, JobState] = {}
         self._sources: dict[str, dict] = {}
         self._github: dict[tuple[str, str], GithubRecord] = {}
@@ -164,6 +195,86 @@ class LocalRepo:
             if self._rule_sets.pop(rs_id, None) is None:
                 return False
             self._save_rule_sets()
+            return True
+
+    # TA candidates
+    def _save_ta(self) -> None:
+        tmp = self._ta_candidates_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps([c.model_dump() for c in self._ta_candidates.values()], indent=1))
+        tmp.replace(self._ta_candidates_file)
+
+    def _save_ta_favorites(self) -> None:
+        tmp = self._ta_favorites_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(list(self._ta_favorites.values()), indent=1))
+        tmp.replace(self._ta_favorites_file)
+
+    @staticmethod
+    def _norm_email(email: str) -> str:
+        return email.strip().lower()
+
+    @staticmethod
+    def _norm_phone(phone: str) -> str:
+        return "".join(ch for ch in phone if ch.isdigit())
+
+    def _dup_check(self, cand: TACandidate, ignore_id: str = ""):
+        ne, np_ = self._norm_email(cand.email), self._norm_phone(cand.phone)
+        for other in self._ta_candidates.values():
+            if other.id == ignore_id:
+                continue
+            if self._norm_email(other.email) == ne:
+                raise TADuplicateCandidate("email", other)
+            if np_ and np_ == self._norm_phone(other.phone):
+                raise TADuplicateCandidate("phone", other)
+
+    def create_ta_candidate(self, cand):
+        with self._lock:
+            self._dup_check(cand)
+            self._ta_candidates[cand.id] = cand.model_copy(deep=True)
+            self._save_ta()
+            return cand.model_copy(deep=True)
+
+    def put_ta_candidate(self, cand):
+        with self._lock:
+            self._dup_check(cand, ignore_id=cand.id)
+            self._ta_candidates[cand.id] = cand.model_copy(deep=True)
+            self._save_ta()
+
+    def get_ta_candidate(self, cand_id):
+        with self._lock:
+            c = self._ta_candidates.get(cand_id)
+            return c.model_copy(deep=True) if c else None
+
+    def list_ta_candidates(self):
+        with self._lock:
+            return [c.model_copy(deep=True) for c in self._ta_candidates.values()]
+
+    def next_ta_code(self):
+        with self._lock:
+            nums = [int(c.code.split("-")[-1]) for c in self._ta_candidates.values() if c.code.split("-")[-1].isdigit()]
+            return (max(nums) + 1) if nums else 1001
+
+    def set_ta_favorite(self, user, cand_id, starred, note=""):
+        with self._lock:
+            key = (user, cand_id)
+            if starred:
+                self._ta_favorites[key] = {"user": user, "candidate_id": cand_id,
+                                           "starred_at": time.time(), "note": note}
+            else:
+                self._ta_favorites.pop(key, None)
+            self._save_ta_favorites()
+
+    def list_ta_favorites(self, user):
+        with self._lock:
+            return [cid for (u, cid) in self._ta_favorites if u == user]
+
+    def delete_ta_candidate(self, cand_id):
+        with self._lock:
+            if self._ta_candidates.pop(cand_id, None) is None:
+                return False
+            for key in [k for k in self._ta_favorites if k[1] == cand_id]:
+                del self._ta_favorites[key]
+            self._save_ta()
+            self._save_ta_favorites()
             return True
 
     # screenings
@@ -602,6 +713,122 @@ class DynamoRepo:
 
     def delete_github(self, job_id, cand_id):
         self.scr.delete_item(Key={"pk": self._pk(job_id), "sk": f"GH#{cand_id}"})
+
+    # ---- TA candidates (person records) ----
+    # Layout in the screenings table:
+    #   pk="CAND#<id>",         sk="META"          one item per candidate (full record JSON in "data")
+    #   pk="CAND#EMAIL#<...>", sk="OWNER"         uniqueness guard: one candidate per email
+    #   pk="CAND#PHONE#<...>", sk="OWNER"         uniqueness guard for phone
+    #   pk="CONFIG",            sk="TACODE"       atomic CAN-<n> counter
+    #   pk="FAV#<user>",        sk="CAND#<id>"    per-HR-user star
+
+    @staticmethod
+    def _email_key(email: str) -> str:
+        return f"CAND#EMAIL#{email.strip().lower()}"
+
+    @staticmethod
+    def _phone_key(phone: str) -> str:
+        digits = "".join(ch for ch in phone if ch.isdigit())
+        return f"CAND#PHONE#{digits}" if digits else ""
+
+    def _owner_candidate(self, pk: str) -> TACandidate | None:
+        item = self.scr.get_item(Key={"pk": pk, "sk": "OWNER"}, ConsistentRead=True).get("Item")
+        if not item:
+            return None
+        return self.get_ta_candidate(item["cand_id"])
+
+    def _claim_unique(self, pk: str, cand: TACandidate) -> None:
+        """Conditionally claim an email/phone owner slot; raises with the existing record on conflict."""
+        try:
+            self.scr.put_item(
+                Item={"pk": pk, "sk": "OWNER", "cand_id": cand.id},
+                ConditionExpression="attribute_not_exists(pk)",
+            )
+        except self.scr.meta.client.exceptions.ConditionalCheckFailedException:
+            existing = self._owner_candidate(pk)
+            kind = "email" if pk.startswith("CAND#EMAIL#") else "phone"
+            raise TADuplicateCandidate(kind, existing) from None
+
+    def _release_unique(self, pk: str, cand_id: str) -> None:
+        if not pk:
+            return
+        try:
+            self.scr.delete_item(Key={"pk": pk, "sk": "OWNER"}, ConditionExpression="cand_id = :me",
+                                 ExpressionAttributeValues={":me": cand_id})
+        except self.scr.meta.client.exceptions.ConditionalCheckFailedException:
+            pass  # slot already belongs to someone else; nothing to release
+
+    def create_ta_candidate(self, cand):
+        self._claim_unique(self._email_key(cand.email), cand)
+        if self._phone_key(cand.phone):
+            self._claim_unique(self._phone_key(cand.phone), cand)
+        self.scr.put_item(Item={"pk": f"CAND#{cand.id}", "sk": "META", "data": _dumps(cand)})
+        return cand
+
+    def put_ta_candidate(self, cand):
+        old = self.get_ta_candidate(cand.id)
+        if not old:
+            return
+        if old.email.strip().lower() != cand.email.strip().lower():
+            self._claim_unique(self._email_key(cand.email), cand)
+            self._release_unique(self._email_key(old.email), cand.id)
+        if self._phone_key(old.phone) != self._phone_key(cand.phone):
+            if self._phone_key(cand.phone):
+                self._claim_unique(self._phone_key(cand.phone), cand)
+            self._release_unique(self._phone_key(old.phone), cand.id)
+        self.scr.put_item(Item={"pk": f"CAND#{cand.id}", "sk": "META", "data": _dumps(cand)})
+
+    def get_ta_candidate(self, cand_id):
+        item = self.scr.get_item(Key={"pk": f"CAND#{cand_id}", "sk": "META"}, ConsistentRead=True).get("Item")
+        return TACandidate.model_validate_json(item["data"]) if item else None
+
+    def list_ta_candidates(self):
+        out, kwargs = [], {"FilterExpression": "#s = :meta",
+                           "ExpressionAttributeNames": {"#s": "sk"},
+                           "ExpressionAttributeValues": {":meta": "META"}}
+        while True:
+            page = self.scr.scan(**kwargs)
+            for i in page.get("Items", []):
+                if i["pk"].startswith("CAND#") and not i["pk"].startswith("CAND#EMAIL#") \
+                        and not i["pk"].startswith("CAND#PHONE#"):
+                    out.append(TACandidate.model_validate_json(i["data"]))
+            if "LastEvaluatedKey" not in page:
+                return out
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def next_ta_code(self):
+        res = self.scr.update_item(
+            Key={"pk": "CONFIG", "sk": "TACODE"}, UpdateExpression="ADD #c :one",
+            ExpressionAttributeNames={"#c": "counter"}, ExpressionAttributeValues={":one": 1},
+            ReturnValues="ALL_NEW",
+        )["Attributes"]
+        return int(res.get("counter", 1001))
+
+    def set_ta_favorite(self, user, cand_id, starred, note=""):
+        key = {"pk": f"FAV#{user}", "sk": f"CAND#{cand_id}"}
+        if starred:
+            self.scr.put_item(Item={**key, "starred_at": Decimal(str(round(time.time(), 3))), "note": note})
+        else:
+            self.scr.delete_item(Key=key)
+
+    def list_ta_favorites(self, user):
+        out, kwargs = [], {"KeyConditionExpression": Key("pk").eq(f"FAV#{user}"), "ConsistentRead": True}
+        while True:
+            page = self.scr.query(**kwargs)
+            out += [i["sk"].removeprefix("CAND#") for i in page.get("Items", [])]
+            if "LastEvaluatedKey" not in page:
+                return out
+            kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+    def delete_ta_candidate(self, cand_id):
+        old = self.get_ta_candidate(cand_id)
+        if not old:
+            return False
+        self.scr.delete_item(Key={"pk": f"CAND#{cand_id}", "sk": "META"})
+        # Free the email/phone so the same person can be added again later.
+        self._release_unique(self._email_key(old.email), cand_id)
+        self._release_unique(self._phone_key(old.phone), cand_id)
+        return True
 
 
 class S3Blobs:

@@ -274,3 +274,177 @@ export interface RuleSet {
   created_at: number;
   updated_at: number;
 }
+
+
+// ------------------------------------------------------------------ TA Candidate module
+
+export type TASource =
+  | "linkedin" | "naukri" | "indeed" | "referral" | "website" | "email" | "agency" | "walk_in" | "other";
+export type TAGender = "male" | "female" | "other" | "unspecified";
+
+export interface TAEducationItem {
+  qualification: string;
+  university: string;
+  specialization: string;
+  passing_year: string;
+}
+
+export interface TAExperienceItem {
+  company: string;
+  designation: string;
+  start_date: string;
+  end_date: string;
+  description: string;
+}
+
+export interface TADocument {
+  id: string;
+  name: string;
+  storage_key: string;
+  file_type: string;
+  file_size: number;
+  kind: "resume" | "other";
+  uploaded_by: string;
+  uploaded_at: number;
+}
+
+export interface TANote {
+  id: string;
+  note: string;
+  created_by: string;
+  created_at: number;
+}
+
+export interface TAActivity {
+  id: string;
+  action: string;
+  detail: string;
+  performed_by: string;
+  created_at: number;
+}
+
+export interface TACandidate {
+  id: string;
+  code: string;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  alternate_phone: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  relevant_experience_years: number | null;
+  notice_period_days: number | null;
+  date_of_birth: string;
+  gender: TAGender;
+  current_salary: number | null;
+  expected_salary: number | null;
+  linkedin_url: string;
+  github_url: string;
+  portfolio_url: string;
+  source: TASource;
+  skills: string[];
+  education: TAEducationItem[];
+  experience: TAExperienceItem[];
+  created_by: string;
+  created_at: number;
+  updated_at: number;
+  documents: TADocument[];
+  notes: TANote[];
+  activity: TAActivity[];
+}
+
+export interface TACandidateInput {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  alternate_phone?: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  relevant_experience_years?: number | null;
+  notice_period_days?: number | null;
+  date_of_birth?: string;
+  gender?: TAGender;
+  current_salary?: number | null;
+  expected_salary?: number | null;
+  linkedin_url?: string;
+  github_url?: string;
+  portfolio_url?: string;
+  source: TASource;
+  skills: string[];
+  education?: TAEducationItem[];
+  experience?: TAExperienceItem[];
+  /** Required on create: the resume uploaded before submitting (the API refuses creation without it). */
+  resume?: { name: string; storage_key: string; file_type: string; file_size: number; kind: "resume" | "other" };
+}
+
+export interface TACandidateDraft {
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  location: string;
+  current_company: string;
+  current_designation: string;
+  total_experience_years: number | null;
+  linkedin_url: string;
+  github_url: string;
+  skills: string[];
+  education: TAEducationItem[];
+  experience: TAExperienceItem[];
+  missing_fields: string[];
+  unverified_fields: string[];
+}
+
+export interface TADuplicateMatch {
+  match: "exact_email" | "exact_phone" | "possible" | null;
+  candidate: TACandidate | null;
+}
+
+export interface TAParseCvReply {
+  draft: TACandidateDraft;
+  duplicate: TADuplicateMatch;
+}
+
+export interface TACandidatePage {
+  items: TACandidate[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface TACandidateStats {
+  total: number;
+  new_this_week: number;
+  starred: number;
+  in_process: number | null;
+  rejected: number | null;
+  hired: number | null;
+}
+
+/** Job picker row, matching the Job Management module's agreed GET /api/ta/jobs?status=open contract. */
+export interface TAJobLite {
+  id: string;
+  title: string;
+  department: string;
+  experience: string;
+  location: string;
+  status: string;
+}
+
+/** Per-candidate outcome from the Application module's bulk-create endpoint. */
+export interface TAAssignResult {
+  candidate_id: string;
+  result: "created" | "already_applied" | "failed";
+  reason?: string;
+}
+
+export interface TAApplicationsView {
+  items: Record<string, unknown>[];
+  message: string;
+}

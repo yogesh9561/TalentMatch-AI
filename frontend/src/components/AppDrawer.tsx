@@ -1,12 +1,11 @@
 import {
   Bot,
-  GitCompareArrows,
   LibraryBig,
   LogOut,
   Plus,
   ScanSearch,
   SlidersHorizontal,
-  Users,
+  UserPlus,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -90,8 +89,7 @@ export default function AppDrawer({ open, onClose, view, onNavigate, onNew, role
 
   const pages: Item[] = [
     { label: "Screen", hint: "Run and review a screening", Icon: ScanSearch, active: view === "screen", onClick: go(() => onNavigate("screen")) },
-    { label: "Candidates", hint: "Every screened candidate", Icon: Users, active: view === "candidates", onClick: go(() => onNavigate("candidates")) },
-    { label: "Compare candidates", hint: "Tick 2 to 5 candidates, then Compare", Icon: GitCompareArrows, onClick: go(() => onNavigate("candidates")) },
+    { label: "TA Candidates", hint: "Candidate records for Talent Acquisition", Icon: UserPlus, active: view === "ta", onClick: go(() => onNavigate("ta")) },
     { label: "Job roles", hint: "Saved job descriptions", Icon: LibraryBig, active: view === "roles", badge: roleCount, onClick: go(() => onNavigate("roles")) },
     { label: "AI rules", hint: "Scoring and screening settings", Icon: SlidersHorizontal, active: view === "settings", onClick: go(() => onNavigate("settings")) },
   ];

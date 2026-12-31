@@ -3,9 +3,13 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
+const apiUrl =
+  (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.API_URL
+  ?? "http://localhost:8000";
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  server: { port: 5173, proxy: { "/api": "http://localhost:8000" } },
+  server: { port: 5173, proxy: { "/api": apiUrl } },
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],

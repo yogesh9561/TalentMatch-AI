@@ -12,11 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, observability, policy, reports, services
+from . import auth, observability, policy, reports, services, ta_candidates
 from .config import settings
 from .schemas import (
     ChatReply, ChatRequest, GithubView, JobRole, JobState, LibraryCandidate, PolicyView, RoleIn, RuleSet, RuleSetIn,
     ScreenRequest, ScreeningPolicy, UploadRequest, UploadTicket,
+    TAAddDocument, TAApplicationsView, TACandidate, TACandidateIn, TACandidateList, TACandidateStats,
+    TADuplicateMatch, TAFavoriteIn, TANoteIn, TAParseCvReply, TAParseCvRequest,
 )
 from .services import ServiceError
 from .storage import LocalBlobs
@@ -202,6 +204,148 @@ def download_resume(job_id: str, cand_id: str):
         return Response(body, media_type=mime,
                         headers={"Content-Disposition": f'attachment; filename="{quote(cand.filename)}"'})
     return RedirectResponse(store.download_url(key, quote(cand.filename)), status_code=302)
+
+
+# ---------------------------------------------------------------- TA candidate module (person records)
+
+def _ta_user(request: Request) -> str:
+    return ta_candidates.current_user(request)
+
+
+@app.get("/api/ta/candidates", response_model=TACandidateList)
+def ta_list_candidates(request: Request, q: str = "", skill: str = "", source: str = "", location: str = "",
+                       starred_only: bool = False, stage: str = "", min_exp: Optional[float] = None,
+                       max_exp: Optional[float] = None, sort: str = "created", page: int = 1,
+                       page_size: int = 20):
+    return ta_candidates.list_candidates(
+        q=q, skill=skill, source=source, location=location,
+        starred_ids=ta_candidates.favorite_ids(_ta_user(request)), starred_only=starred_only,
+        min_exp=min_exp, max_exp=max_exp, stage=stage, sort=sort, page=page, page_size=page_size)
+
+
+@app.get("/api/ta/candidates/favorites", response_model=list[str])
+def ta_favorite_ids(request: Request):
+    return ta_candidates.favorite_ids(_ta_user(request))
+
+
+@app.get("/api/ta/candidates/summary", response_model=TACandidateStats)
+def ta_candidate_stats(request: Request):
+    return ta_candidates.dashboard_stats(_ta_user(request))
+
+
+@app.get("/api/ta/jobs")
+def ta_open_jobs_stub():
+    """Contract for the Job Management module (Developer 1): GET /api/ta/jobs?status=open returning
+    {id, title, department, experience, location, status}. Returns 501 until that module is merged."""
+    raise HTTPException(501, "The Job Management module is not connected yet. Its open-jobs list will appear here.")
+
+
+@app.get("/api/ta/candidates/check-duplicate", response_model=TADuplicateMatch)
+def ta_check_duplicate(email: str = "", phone: str = "", name: str = ""):
+    return ta_candidates.check_duplicate(email, phone, name)
+
+
+@app.post("/api/ta/candidates/parse-cv", response_model=TAParseCvReply)
+def ta_parse_cv(req: TAParseCvRequest):
+    """Extraction only: returns a draft for HR review. Saves nothing."""
+    out = ta_candidates.parse_cv(req.cv_key)
+    return TAParseCvReply(draft=out["draft"], duplicate=out["duplicate"])
+
+
+@app.post("/api/ta/applications/bulk", status_code=501)
+def ta_bulk_assign_applications(request: Request, body: dict):
+    """Contract for the Application Management module (Developer 3): POST /api/ta/applications/bulk with
+    {job_id, candidate_ids[]} returning per-candidate results. Candidate module only coordinates; it never
+    writes application records itself."""
+    ta_candidates.bulk_assign(body.get("job_id", ""), body.get("candidate_ids", []))
+    return Response(status_code=501)
+
+
+@app.post("/api/ta/candidates/bulk-assign", status_code=501)
+def ta_bulk_assign_stub(request: Request, body: dict):
+    ta_candidates.bulk_assign(body.get("job_id", ""), body.get("candidate_ids", []))
+    return Response(status_code=501)
+
+
+@app.post("/api/ta/candidates", response_model=TACandidate, status_code=201)
+def ta_create_candidate(inp: TACandidateIn, request: Request):
+    return ta_candidates.create_candidate(inp, _ta_user(request))
+
+
+@app.get("/api/ta/candidates/{cand_id}", response_model=TACandidate)
+def ta_get_candidate(cand_id: str):
+    return ta_candidates.get_candidate(cand_id)
+
+
+@app.get("/api/ta/candidates/{cand_id}/applications", response_model=TAApplicationsView)
+def ta_candidate_applications(cand_id: str):
+    return TAApplicationsView(**ta_candidates.candidate_applications(cand_id))
+
+
+@app.put("/api/ta/candidates/{cand_id}", response_model=TACandidate)
+def ta_update_candidate(cand_id: str, inp: TACandidateIn, request: Request):
+    return ta_candidates.update_candidate(cand_id, inp, _ta_user(request))
+
+
+@app.post("/api/ta/candidates/{cand_id}/documents", response_model=TACandidate)
+def ta_add_document(cand_id: str, inp: TAAddDocument, request: Request):
+    return ta_candidates.add_document(cand_id, inp.name, inp.storage_key, inp.file_type, inp.file_size,
+                                      inp.kind, _ta_user(request))
+
+
+@app.get("/api/ta/candidates/{cand_id}/documents/{doc_id}/download")
+def ta_download_document(cand_id: str, doc_id: str):
+    cand, doc = ta_candidates.find_document(cand_id, doc_id)
+    store = services.blobs()
+    url = store.download_url(doc.storage_key, doc.name)
+    if url:
+        return RedirectResponse(url, status_code=302)
+    try:
+        body = store.get(doc.storage_key)
+    except FileNotFoundError:
+        raise HTTPException(404, "The document is no longer available") from None
+    mime = mimetypes.guess_type(doc.name)[0] or "application/octet-stream"
+    return Response(body, media_type=mime,
+                    headers={"Content-Disposition": f'attachment; filename="{quote(doc.name)}"'})
+
+
+@app.get("/api/ta/candidates/{cand_id}/documents/{doc_id}/preview")
+def ta_preview_document(cand_id: str, doc_id: str):
+    cand, doc = ta_candidates.find_document(cand_id, doc_id)
+    store = services.blobs()
+    url = store.download_url(doc.storage_key, doc.name)
+    if url:
+        return RedirectResponse(url, status_code=302)
+    try:
+        body = store.get(doc.storage_key)
+    except FileNotFoundError:
+        raise HTTPException(404, "The document is no longer available") from None
+    mime = "application/pdf" if doc.name.lower().endswith(".pdf") else "application/octet-stream"
+    return Response(body, media_type=mime,
+                    headers={"Content-Disposition": f'inline; filename="{quote(doc.name)}"'})
+
+
+@app.post("/api/ta/candidates/{cand_id}/notes", response_model=TACandidate)
+def ta_add_note(cand_id: str, inp: TANoteIn, request: Request):
+    return ta_candidates.add_note(cand_id, inp.note, _ta_user(request))
+
+
+@app.delete("/api/ta/candidates/{cand_id}", status_code=204)
+def ta_delete_candidate(cand_id: str, request: Request):
+    ta_candidates.delete_candidate(cand_id, _ta_user(request))
+    return Response(status_code=204)
+
+
+@app.post("/api/ta/candidates/{cand_id}/favorite", status_code=204)
+def ta_star_candidate(cand_id: str, request: Request, inp: Optional[TAFavoriteIn] = None):
+    ta_candidates.set_favorite(cand_id, True, _ta_user(request), (inp.note if inp else ""))
+    return Response(status_code=204)
+
+
+@app.delete("/api/ta/candidates/{cand_id}/favorite", status_code=204)
+def ta_unstar_candidate(cand_id: str, request: Request):
+    ta_candidates.set_favorite(cand_id, False, _ta_user(request))
+    return Response(status_code=204)
 
 
 # ---------------------------------------------------------------- HR screening policy (settings, not prompts)

@@ -19,3 +19,28 @@ infra/cdk.context.json
 
 .DS_Store
 backend/.lambda-deps/
+
+# Virtualenvs anywhere, other env files (keep the .example templates)
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Build and test caches
+*.tsbuildinfo
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.vite/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor, IDE and OS files
+.idea/
+*.swp
+Thumbs.db
